@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, onUnmounted, shallowRef, watch } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import ElementList from '../components/ElementList.vue'
+import ElementNameDialog, { type NamingAction } from '../components/ElementNameDialog.vue'
 import FileDetails from '../components/FileDetails.vue'
-import { isUnavailable, type FolderContent } from '../storage'
+import MoveElementsDialog from '../components/MoveElementsDialog.vue'
+import { isUnavailable, useFolderBrowse, type ElementEntry } from '../storage'
 import { useSession } from '../stores/session'
 import { useTransfers, type UploadDestination } from '../stores/transfers'
 
@@ -11,9 +13,8 @@ const session = useSession()
 const transfers = useTransfers()
 const route = useRoute()
 const router = useRouter()
-const content = shallowRef<FolderContent | null>(null)
-const loading = shallowRef(true)
-const error = shallowRef('')
+const naming = shallowRef<NamingAction | null>(null)
+const moving = shallowRef<{ entries: ElementEntry[]; targetId: string | null } | null>(null)
 const folderId = computed(() =>
   typeof route.params.folderId === 'string' ? route.params.folderId : '',
 )
@@ -30,6 +31,16 @@ const filter = computed({
   },
 })
 const fileId = computed(() => (typeof route.query.fichier === 'string' ? route.query.fichier : ''))
+const requestPath = computed(() => {
+  const query = new URLSearchParams({ sort: sort.value, order: order.value })
+  if (folderId.value) query.set('folderId', folderId.value)
+  return `/spaces/personal/browse?${query}`
+})
+const { content, loading, error, load } = useFolderBrowse(requestPath, (cause) =>
+  isUnavailable(cause)
+    ? 'Ce dossier est introuvable ou vous n’y avez plus accès.'
+    : 'Impossible de charger ce dossier. Vérifiez votre connexion puis réessayez.',
+)
 const title = computed(
   () => content.value?.context.element?.name ?? (folderId.value ? 'Dossier' : 'Espace personnel'),
 )
@@ -59,34 +70,6 @@ function selectFile(event: Event) {
   if (file && input.isConnected && target) void transfers.start(file, target)
   input.value = ''
 }
-const requestPath = computed(() => {
-  const query = new URLSearchParams({ sort: sort.value, order: order.value })
-  if (folderId.value) query.set('folderId', folderId.value)
-  return `/spaces/personal/browse?${query}`
-})
-let controller: AbortController | undefined
-
-async function load() {
-  controller?.abort()
-  const current = new AbortController()
-  controller = current
-  content.value = null
-  loading.value = true
-  error.value = ''
-  try {
-    const result = await session.request<FolderContent>(requestPath.value, {
-      signal: current.signal,
-    })
-    if (!current.signal.aborted) content.value = result
-  } catch (cause) {
-    if (!current.signal.aborted)
-      error.value = isUnavailable(cause)
-        ? 'Ce dossier est introuvable ou vous n’y avez plus accès.'
-        : 'Impossible de charger ce dossier. Vérifiez votre connexion puis réessayez.'
-  } finally {
-    if (!current.signal.aborted) loading.value = false
-  }
-}
 function inspect(id: string) {
   void router.push({ query: { ...route.query, fichier: id }, state: { fromListing: true } })
 }
@@ -97,8 +80,14 @@ function closeDetails() {
 function changeSort(value: string) {
   void router.push({ query: { ...route.query, tri: value } })
 }
+function openMove(entries: ElementEntry[], targetId?: string) {
+  moving.value = { entries, targetId: targetId ?? (folderId.value || null) }
+}
 
-watch(requestPath, load, { immediate: true })
+watch(folderId, () => {
+  naming.value = null
+  moving.value = null
+})
 watch(
   () => session.status,
   (status) => {
@@ -112,7 +101,6 @@ watch(
       void load()
   },
 )
-onUnmounted(() => controller?.abort())
 </script>
 
 <template>
@@ -164,6 +152,12 @@ onUnmounted(() => controller?.abort())
         </div>
       </div>
       <div class="mb-5 flex flex-wrap items-end gap-3">
+        <UButton
+          v-if="content?.context.capabilities.canAdd"
+          icon="i-lucide-folder-plus"
+          @click="naming = { mode: 'create' }"
+          >Nouveau dossier</UButton
+        >
         <UFormField label="Filtrer ce dossier" class="min-w-0 flex-1 basis-64">
           <UInput
             id="folder-filter"
@@ -224,13 +218,34 @@ onUnmounted(() => controller?.abort())
           :filter="filter"
           :at-root="!folderId"
           @inspect="inspect"
+          @rename="naming = { mode: 'rename', element: $event.element }"
+          @move="openMove"
           @clear-filter="filter = ''"
         />
       </section>
-      <p v-if="!folderId" class="mt-5 text-xs leading-relaxed text-muted">
+      <p class="mt-5 text-xs leading-relaxed text-muted">
+        Déplacez une sélection avec « Déplacer vers… » ou glissez-la sur un dossier de la liste. Le
+        dépôt de fichiers locaux et le réordonnancement ne sont pas proposés ici.
+      </p>
+      <p v-if="!folderId" class="mt-3 text-xs leading-relaxed text-muted">
         Cet espace vous appartient. Même les administrateurs n’ont pas accès à vos fichiers privés.
       </p>
     </main>
+    <ElementNameDialog
+      v-if="naming"
+      :parent-id="folderId || null"
+      :action="naming"
+      @close="naming = null"
+      @changed="load"
+    />
+    <MoveElementsDialog
+      v-if="moving"
+      :entries="moving.entries"
+      :source-id="folderId || null"
+      :target-id="moving.targetId"
+      @close="moving = null"
+      @changed="load"
+    />
     <FileDetails
       v-if="fileId && !error && (!session.account || session.status === 'authenticated')"
       :key="fileId"

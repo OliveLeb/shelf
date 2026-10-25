@@ -44,8 +44,12 @@ export async function api<T>(
         },
       })
       if (!response.ok) {
-        const body = await response.json().catch(() => null)
-        throw new ApiError(response.status, version, undefined, body?.error)
+        const body: unknown = await response.json().catch(() => null)
+        const code =
+          body && typeof body === 'object' && 'error' in body && typeof body.error === 'string'
+            ? body.error
+            : undefined
+        throw new ApiError(response.status, version, undefined, code)
       }
       const value: T = response.status === 204 ? undefined : await response.json()
       return { value, version }
