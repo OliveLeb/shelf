@@ -2,8 +2,8 @@
 
 Vue 3, Vue Router et Nuxt UI (plugin Vite, sans Nuxt), thème et composants
 partagés fournis par `@shelf/ui`. Connexion persistante, invitations, navigation dans
-l’espace personnel, création de dossiers, renommage, déplacement, envoi et
-téléchargement directs S3.
+l’espace personnel, création de dossiers, renommage, déplacement, envois directs
+vers S3 (simples ou multipart avec reprise en mémoire) et téléchargement direct S3.
 
 Les dossiers ont une URL `/dossiers/{id}`. Les paramètres `tri` (`name`,
 `addedAt`, `size`), `ordre` (`asc`, `desc`) et `filtre` sont restaurés au
@@ -160,12 +160,31 @@ internes. Un dossier de même nom ne peut pas être remplacé. Seul le fichier e
 conflit est redéclaré avec le choix explicite ; les fichiers déjà confirmés ne
 sont pas rejoués et l’ancien envoi non confirmé expire côté serveur.
 
-Cette tranche exécute le PUT simple. Un ticket nécessitant plusieurs parties
-affiche une erreur de capacité non encore disponible, sans imposer de limite
-métier de taille. Les fichiers et les requêtes restent uniquement en mémoire,
-hors état sérialisable Pinia ; les URL signées restent dans la portée du
-transfert. Aucune file persistante, reprise après rechargement ou nouvelle
-tentative automatique d’écriture après reconnexion n’est promise.
+Le ticket serveur décide du PUT simple ou des parties à envoyer. Chaque partie
+utilise ses numéros, URL et en-têtes, et la dernière ne contient que les octets
+restants. Les listes de parties manquantes sont relues jusqu’à épuisement, sans
+supposer qu’une seule réponse couvre le fichier. Une URL expirée ou refusée par
+S3 est renouvelée une fois sans progrès ; un refus persistant reste une erreur,
+sans boucle de réécriture. Une reprise qui redemande une partie déjà envoyée dans
+la tentative courante s’arrête également en erreur.
+
+« Réessayer » consulte d’abord la reprise serveur d’un transfert déclaré et ne
+renvoie que les parties manquantes ou incorrectes. Les octets affichés concernent
+la tentative courante, pas les parties déjà conservées par le serveur. « Arrêter »
+interrompt uniquement les requêtes du fichier choisi et permet de reprendre tant
+que son fichier reste en mémoire. Il ne révoque pas les URL signées, ne supprime
+pas un fichier publié et ne déclenche pas un nettoyage S3 immédiat : le mécanisme
+serveur existant nettoie ultérieurement les données temporaires.
+
+Une finalisation interrompue ou dont la réponse a été perdue reste « résultat
+inconnu ». Réessayer consulte le serveur ; un upload introuvable ne prouve ni
+une publication ni son absence. Aucune nouvelle déclaration automatique ne
+remplace ce résultat inconnu. Un refus d’accès arrête la reprise concernée.
+
+Les fichiers et les requêtes restent uniquement en mémoire, hors état sérialisable
+Pinia ; les URL signées restent dans la portée du transfert. Aucune file persistante,
+reprise après rechargement ou nouvelle tentative automatique d’écriture après
+reconnexion n’est promise.
 
 Une vérification de session du même compte ne coupe pas l’envoi. À détection
 d’une session refusée ou changée, les requêtes sont interrompues et les données
