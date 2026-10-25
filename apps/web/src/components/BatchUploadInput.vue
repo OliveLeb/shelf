@@ -1,14 +1,46 @@
 <script setup lang="ts">
-import { shallowRef, useTemplateRef } from 'vue'
+import { onUnmounted, shallowRef, useTemplateRef } from 'vue'
 
-defineProps<{ destinationLabel: string }>()
-const emit = defineEmits<{ files: [files: File[]] }>()
+const internalDragType = 'application/x-shelf-elements'
+
+const { destinationLabel, disabled = false } = defineProps<{
+  destinationLabel: string
+  disabled?: boolean
+}>()
+const emit = defineEmits<{
+  files: [files: File[]]
+  pick: []
+  cancel: []
+}>()
 const picker = useTemplateRef<HTMLInputElement>('picker')
 const dragging = shallowRef(false)
 const rejectedFolders = shallowRef(false)
+const picking = shallowRef(false)
+let mounted = true
+onUnmounted(() => {
+  mounted = false
+})
+
+function openPicker() {
+  if (disabled) return
+  picking.value = true
+  emit('pick')
+  picker.value?.click()
+}
+
+function cancelPicker() {
+  picking.value = false
+  emit('cancel')
+}
 
 function select(event: Event) {
   const input = event.target as HTMLInputElement
+  const allowed = picking.value || !disabled
+  picking.value = false
+  if (!mounted || !allowed) {
+    input.value = ''
+    return
+  }
   rejectedFolders.value = false
   const files = Array.from(input.files ?? []).filter((file) => {
     if (!file.webkitRelativePath) return true
@@ -20,12 +52,18 @@ function select(event: Event) {
 }
 
 function external(event: DragEvent) {
-  return Array.from(event.dataTransfer?.types ?? []).includes('Files')
+  const types = Array.from(event.dataTransfer?.types ?? [])
+  return types.includes('Files') && !types.includes(internalDragType)
 }
 
 function over(event: DragEvent) {
   if (!external(event)) return
   event.preventDefault()
+  if (disabled) {
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'none'
+    dragging.value = false
+    return
+  }
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
   dragging.value = true
 }
@@ -43,13 +81,14 @@ function drop(event: DragEvent) {
   if (!external(event)) return
   event.preventDefault()
   dragging.value = false
+  if (disabled) return
   rejectedFolders.value = false
   const files: File[] = []
   // Read entries during the drop event; never traverse a local directory.
   for (const item of Array.from(event.dataTransfer?.items ?? [])) {
     if (item.kind !== 'file') continue
     const entry = item.webkitGetAsEntry?.()
-    if (entry?.isDirectory) {
+    if (!entry || entry.isDirectory) {
       rejectedFolders.value = true
       continue
     }
@@ -78,14 +117,18 @@ function drop(event: DragEvent) {
           Déposez des fichiers depuis votre ordinateur ou utilisez le sélecteur.
         </p>
       </div>
-      <UButton icon="i-lucide-upload" @click="picker?.click()">Choisir des fichiers</UButton>
+      <UButton icon="i-lucide-upload" :disabled="disabled" @click="openPicker"
+        >Choisir des fichiers</UButton
+      >
       <input
         ref="picker"
         type="file"
         multiple
+        :disabled="disabled && !picking"
         class="sr-only"
         tabindex="-1"
         aria-label="Choisir des fichiers à envoyer"
+        @cancel="cancelPicker"
         @change="select"
       />
     </div>

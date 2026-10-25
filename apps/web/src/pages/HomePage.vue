@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import BatchUploadInput from '../components/BatchUploadInput.vue'
 import ElementList from '../components/ElementList.vue'
 import ElementNameDialog, { type NamingAction } from '../components/ElementNameDialog.vue'
 import FileDetails from '../components/FileDetails.vue'
@@ -62,13 +63,16 @@ const destination = computed(() => {
 })
 // Focus can refresh the listing between opening the picker and receiving change.
 const pickerDestination = shallowRef<UploadDestination | null>(null)
-function selectFile(event: Event) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
+const destinationLabel = computed(
+  () =>
+    (destination.value ?? pickerDestination.value)?.label ??
+    breadcrumbs.value.map((item) => item.label).join(' / '),
+)
+
+function selectFiles(files: File[]) {
   const target = pickerDestination.value ?? destination.value
   pickerDestination.value = null
-  if (file && input.isConnected && target) void transfers.start(file, target)
-  input.value = ''
+  if (files.length && target) void transfers.startBatch(files, target)
 }
 function inspect(id: string) {
   void router.push({ query: { ...route.query, fichier: id }, state: { fromListing: true } })
@@ -87,6 +91,7 @@ function openMove(entries: ElementEntry[], targetId?: string) {
 watch(folderId, () => {
   naming.value = null
   moving.value = null
+  pickerDestination.value = null
 })
 watch(
   () => session.status,
@@ -100,6 +105,7 @@ watch(
     if (event && event.parentId === (folderId.value || null) && session.status === 'authenticated')
       void load()
   },
+  { flush: 'sync' },
 )
 </script>
 
@@ -126,21 +132,6 @@ watch(
           </p>
         </div>
         <div class="flex flex-wrap gap-2">
-          <label
-            class="relative inline-flex cursor-pointer items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-medium text-inverted hover:bg-primary/90 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary has-disabled:cursor-not-allowed has-disabled:opacity-50"
-          >
-            <UIcon name="i-lucide-upload" class="size-4" />
-            Envoyer un fichier
-            <input
-              type="file"
-              aria-label="Envoyer un fichier"
-              class="absolute inset-0 w-full cursor-pointer opacity-0"
-              :disabled="!destination && !pickerDestination"
-              @click="pickerDestination = destination"
-              @cancel="pickerDestination = null"
-              @change="selectFile"
-            />
-          </label>
           <UButton
             color="neutral"
             variant="outline"
@@ -151,6 +142,13 @@ watch(
           >
         </div>
       </div>
+      <BatchUploadInput
+        :destination-label="destinationLabel"
+        :disabled="!destination"
+        @pick="pickerDestination = destination"
+        @cancel="pickerDestination = null"
+        @files="selectFiles"
+      />
       <div class="mb-5 flex flex-wrap items-end gap-3">
         <UButton
           v-if="content?.context.capabilities.canAdd"
@@ -224,8 +222,9 @@ watch(
         />
       </section>
       <p class="mt-5 text-xs leading-relaxed text-muted">
-        Déplacez une sélection avec « Déplacer vers… » ou glissez-la sur un dossier de la liste. Le
-        dépôt de fichiers locaux et le réordonnancement ne sont pas proposés ici.
+        Déplacez une sélection avec « Déplacer vers… » ou glissez-la sur un dossier de la liste.
+        Pour envoyer depuis votre ordinateur, utilisez la zone d’envoi ci-dessus ; le
+        réordonnancement manuel n’est pas proposé.
       </p>
       <p v-if="!folderId" class="mt-3 text-xs leading-relaxed text-muted">
         Cet espace vous appartient. Même les administrateurs n’ont pas accès à vos fichiers privés.
