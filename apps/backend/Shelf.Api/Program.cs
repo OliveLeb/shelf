@@ -54,7 +54,6 @@ builder.Services.AddOpenApi(options =>
         }
         if (policy is not null)
         {
-            var anonymousWeb = policy.WebLogin || policy.WebRegistration;
             var webOperation = policy.WebRegistration ? "web registration" : "web login";
             operation.Description = (operation.Description is null ? "" : operation.Description + "\n\n") +
                 "Cookie and Authorization together are rejected (401); no credential fallback. Rejected cookies are cleared on 401. Cookies renew only after successful authenticated activity.";
@@ -64,19 +63,19 @@ builder.Services.AddOpenApi(options =>
                 operation.Parameters ??= [];
                 operation.Parameters.Add(new OpenApiParameter
                 {
-                    Name = "Origin", In = ParameterLocation.Header, Required = anonymousWeb,
+                    Name = "Origin", In = ParameterLocation.Header, Required = policy.AlwaysRequiresCsrf,
                     Description = $"Exactly Authentication:ClientOrigin. Required with a web cookie and always for {webOperation}. Missing, null or foreign origins are rejected.",
                     Schema = new OpenApiSchema { Type = JsonSchemaType.String }
                 });
                 operation.Parameters.Add(new OpenApiParameter
                 {
-                    Name = "X-Shelf-CSRF", In = ParameterLocation.Header, Required = anonymousWeb,
-                    Description = anonymousWeb
+                    Name = "X-Shelf-CSRF", In = ParameterLocation.Header, Required = policy.AlwaysRequiresCsrf,
+                    Description = policy.AlwaysRequiresCsrf
                         ? $"Exactly 1. Always required for {webOperation}, even without a cookie or with Bearer credentials."
                         : $"Exactly 1. Required with a web cookie and always for {webOperation}; not required for Bearer-only mobile requests.",
                     Schema = new OpenApiSchema { Type = JsonSchemaType.String, Pattern = "^1$" }
                 });
-                if (anonymousWeb)
+                if (policy.AlwaysRequiresCsrf)
                     (operation.Security ??= []).Add(new OpenApiSecurityRequirement { [new OpenApiSecuritySchemeReference("WebCsrf", context.Document)] = [] });
             }
             operation.Responses ??= new();
