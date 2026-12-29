@@ -607,6 +607,58 @@ it('does not preempt an open conflict dialog when an earlier batch hits a late c
   expect(document.querySelector('[role="dialog"]')).toBeNull()
 })
 
+it('resolves queued batch conflicts sequentially and reports an explicit refusal when a folder shares the name', async () => {
+  let releaseFirstRetry: (() => void) | undefined
+  const retryOrder: string[] = []
+  vi.stubGlobal('XMLHttpRequest', S3Request)
+  vi.stubGlobal('fetch', async (path: string, options?: RequestInit) => {
+    if (path === '/api/account') return Response.json(alice)
+    if (path.startsWith('/api/spaces/personal/browse?')) return browse()
+    if (path === '/api/uploads') {
+      const input = JSON.parse(options!.body as string)
+      if (!input.onConflict) return Response.json({ error: 'name_conflict' }, { status: 409 })
+      retryOrder.push(input.name)
+      if (input.name === 'dossier')
+        return Response.json({ error: 'name_conflict' }, { status: 409 })
+      return Response.json({ ...ticket, id: input.name })
+    }
+    if (path === '/api/uploads/alpha.txt/complete')
+      return new Promise<Response>((resolve) => {
+        releaseFirstRetry = () => resolve(Response.json({ name: 'alpha.txt' }))
+      })
+    throw new Error(`Unexpected request: ${path}`)
+  })
+  const { page } = await open()
+  await chooseFile(page, [new File(['a'], 'alpha.txt'), new File(['b'], 'dossier')])
+  const dialog = document.querySelector('[role="dialog"]')!
+  dialog.querySelector<HTMLInputElement>('input[value="replace"]')!.click()
+  dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click()
+  await flushPromises()
+  dialog.querySelector<HTMLFormElement>('form')!.requestSubmit()
+  await flushPromises()
+  // Second conflict waits until the first retry finishes.
+  expect(retryOrder).toEqual(['alpha.txt'])
+  releaseFirstRetry!()
+  await flushPromises()
+  expect(retryOrder).toEqual(['alpha.txt', 'dossier'])
+  expect(page.get('aside').text()).toContain('Réussites : 1')
+  expect(page.get('aside').text()).toContain('Échecs : 1')
+  expect(page.get('aside').text()).toContain('un dossier de même nom ne peut pas être remplacé')
+})
+
+it('does not display the root upload destination on an unavailable subfolder', async () => {
+  const missingId = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path === '/api/account') return Response.json(alice)
+    if (path.includes(`folderId=${missingId}`)) return new Response(null, { status: 404 })
+    throw new Error(`Unexpected request: ${path}`)
+  })
+  const { page } = await open(`/dossiers/${missingId}`)
+  expect(page.text()).toContain('Ce dossier est introuvable')
+  expect(page.text()).not.toContain('Envoyer vers :')
+  expect(page.find('input[type="file"]').exists()).toBe(false)
+})
+
 it.each(['alice', 'bob'])(
   'checks the account before accepting a picker result after focus: %s',
   async (id) => {

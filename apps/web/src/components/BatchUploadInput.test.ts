@@ -6,6 +6,7 @@ it('selects several files for the labelled destination and permits selecting the
   const input = mount(BatchUploadInput, { props: { destinationLabel: 'Photos / Été' } })
   const picker = input.get('input[type="file"]')
   expect(picker.attributes()).toHaveProperty('multiple')
+  expect(picker.attributes('aria-hidden')).toBe('true')
   expect(input.text()).toContain('Photos / Été')
   const files = [new File(['a'], 'a.txt'), new File(['bc'], 'b.txt')]
   Object.defineProperty(picker.element, 'files', { value: files })
@@ -22,6 +23,21 @@ it('ignores internal drags and rejects dropped folders without rejecting neighbo
     dataTransfer: { types: ['application/x-shelf-elements', 'Files'] },
   })
   expect(input.emitted('files')).toBeUndefined()
+  await zone.trigger('drop', {
+    dataTransfer: {
+      types: ['Files'],
+      items: [
+        {
+          kind: 'file',
+          webkitGetAsEntry: () => ({ isDirectory: true }),
+          getAsFile: () => new File([], 'Photos'),
+        },
+      ],
+    },
+  })
+  expect(input.emitted('files')).toBeUndefined()
+  expect(input.get('[role="alert"]').text()).toContain('Les dossiers ne sont pas importés')
+  expect(input.get('[role="alert"]').text()).not.toContain('autres fichiers')
   const file = new File(['bonjour'], 'bonjour.txt')
   await zone.trigger('drop', {
     dataTransfer: {
@@ -37,7 +53,7 @@ it('ignores internal drags and rejects dropped folders without rejecting neighbo
     },
   })
   expect(input.emitted('files')).toEqual([[[file]]])
-  expect(input.get('[role="alert"]').text()).toContain('Les dossiers ne sont pas importés')
+  expect(input.get('[role="alert"]').text()).toContain('autres fichiers déposés sont envoyés')
   input.unmount()
 })
 

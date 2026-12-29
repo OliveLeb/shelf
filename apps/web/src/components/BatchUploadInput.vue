@@ -14,12 +14,18 @@ const emit = defineEmits<{
 }>()
 const picker = useTemplateRef<HTMLInputElement>('picker')
 const dragging = shallowRef(false)
-const rejectedFolders = shallowRef(false)
+const rejectedFolderNotice = shallowRef('')
 const picking = shallowRef(false)
 let mounted = true
 onUnmounted(() => {
   mounted = false
 })
+
+function folderNotice(sentOtherFiles: boolean) {
+  return sentOtherFiles
+    ? 'Les dossiers ne sont pas importés. Sélectionnez leurs fichiers avec le sélecteur ; les autres fichiers déposés sont envoyés.'
+    : 'Les dossiers ne sont pas importés. Sélectionnez leurs fichiers avec le sélecteur.'
+}
 
 function openPicker() {
   if (disabled) return
@@ -41,12 +47,13 @@ function select(event: Event) {
     input.value = ''
     return
   }
-  rejectedFolders.value = false
+  let rejected = false
   const files = Array.from(input.files ?? []).filter((file) => {
     if (!file.webkitRelativePath) return true
-    rejectedFolders.value = true
+    rejected = true
     return false
   })
+  rejectedFolderNotice.value = rejected ? folderNotice(files.length > 0) : ''
   if (files.length) emit('files', files)
   input.value = ''
 }
@@ -82,19 +89,20 @@ function drop(event: DragEvent) {
   event.preventDefault()
   dragging.value = false
   if (disabled) return
-  rejectedFolders.value = false
+  let rejected = false
   const files: File[] = []
   // Read entries during the drop event; never traverse a local directory.
   for (const item of Array.from(event.dataTransfer?.items ?? [])) {
     if (item.kind !== 'file') continue
     const entry = item.webkitGetAsEntry?.()
     if (!entry || entry.isDirectory) {
-      rejectedFolders.value = true
+      rejected = true
       continue
     }
     const file = item.getAsFile()
     if (file) files.push(file)
   }
+  rejectedFolderNotice.value = rejected ? folderNotice(files.length > 0) : ''
   if (files.length) emit('files', files)
 }
 </script>
@@ -127,7 +135,7 @@ function drop(event: DragEvent) {
         :disabled="disabled && !picking"
         class="sr-only"
         tabindex="-1"
-        aria-label="Choisir des fichiers à envoyer"
+        aria-hidden="true"
         @cancel="cancelPicker"
         @change="select"
       />
@@ -135,9 +143,8 @@ function drop(event: DragEvent) {
     <p class="mt-3 text-xs text-muted">
       Fichiers uniquement : l’import de dossiers locaux n’est pas disponible.
     </p>
-    <p v-if="rejectedFolders" role="alert" class="mt-3 text-sm text-error">
-      Les dossiers ne sont pas importés. Sélectionnez leurs fichiers avec le sélecteur ; les autres
-      fichiers déposés sont envoyés.
+    <p v-if="rejectedFolderNotice" role="alert" class="mt-3 text-sm text-error">
+      {{ rejectedFolderNotice }}
     </p>
   </section>
 </template>

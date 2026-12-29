@@ -63,11 +63,7 @@ const destination = computed(() => {
 })
 // Focus can refresh the listing between opening the picker and receiving change.
 const pickerDestination = shallowRef<UploadDestination | null>(null)
-const destinationLabel = computed(
-  () =>
-    (destination.value ?? pickerDestination.value)?.label ??
-    breadcrumbs.value.map((item) => item.label).join(' / '),
-)
+const uploadDestination = computed(() => destination.value ?? pickerDestination.value)
 
 function selectFiles(files: File[]) {
   const target = pickerDestination.value ?? destination.value
@@ -143,7 +139,8 @@ watch(
         </div>
       </div>
       <BatchUploadInput
-        :destination-label="destinationLabel"
+        v-if="uploadDestination"
+        :destination-label="uploadDestination.label"
         :disabled="!destination"
         @pick="pickerDestination = destination"
         @cancel="pickerDestination = null"

@@ -109,9 +109,12 @@ export const useTransfers = defineStore('transfers', () => {
     )
     const resolvedIds = new Set(matching.map((candidate) => candidate.id))
     conflictQueue.value = conflictQueue.value.filter((queuedId) => !resolvedIds.has(queuedId))
-    for (const conflict of matching) {
-      void applyChoice(conflict, choice)
+    if (choice !== 'skip') {
+      for (const conflict of matching) conflict.status = 'queued'
     }
+    void (async () => {
+      for (const conflict of matching) await applyChoice(conflict, choice)
+    })()
   }
 
   async function run(item: Transfer, policy?: Exclude<ConflictChoice, 'skip'>): Promise<void> {
