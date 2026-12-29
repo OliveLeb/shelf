@@ -2,7 +2,7 @@
 import { ShelfBrand } from '@shelf/ui'
 import { shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
-import { api, ApiError } from '../api'
+import { api, ApiError, sessionVersionKey } from '../api'
 import { useSession, type Account } from '../stores/session'
 
 const router = useRouter()
@@ -19,7 +19,11 @@ const error = shallowRef('')
 
 // A second link can navigate only its fragment, reusing this route component.
 onBeforeRouteUpdate((to) => (pending.value && to.hash ? false : undefined))
-onBeforeRouteLeave(() => (pending.value ? false : undefined))
+onBeforeRouteLeave((to) => {
+  if (pending.value) return false
+  // Another tab may have restored its own account since automatic login failed.
+  if (created.value && to.name === 'login') session.prepareLogin()
+})
 watch(
   () => route.hash,
   (hash) => {
@@ -40,6 +44,8 @@ async function submit() {
   pending.value = true
   error.value = ''
   try {
+    // A queued login can change the session before registration acquires its lock.
+    const version = localStorage.getItem(sessionVersionKey)
     const result = await api<Account>('/auth/web/register', {
       method: 'POST',
       body: JSON.stringify({ token, username: username.value, password: password.value }),
@@ -50,7 +56,7 @@ async function submit() {
     try {
       await session.login(result.value.username, password.value, {
         id: result.value.id,
-        version: result.version,
+        version,
       })
       pending.value = false
       await router.replace('/')
@@ -63,7 +69,6 @@ async function submit() {
       // The invitation was consumed even if the account JSON was interrupted.
       created.value = true
       token = ''
-      session.prepareLogin()
     } else if (cause instanceof ApiError && cause.code === 'invalid_token') {
       rejected.value = true
       token = ''

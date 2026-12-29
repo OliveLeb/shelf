@@ -26,9 +26,9 @@ const folder = {
   addedAt: '2026-10-24T12:00:00Z',
 }
 
-function pendingResponse() {
-  let resolve!: (response: Response) => void
-  const promise = new Promise<Response>((finish) => {
+function pendingResponse<T = Response>() {
+  let resolve!: (response: T) => void
+  const promise = new Promise<T>((finish) => {
     resolve = finish
   })
   return { promise, resolve }
@@ -416,14 +416,11 @@ it('reads a replacement invitation opened on the same page after a missing link'
 })
 
 it('keeps the acceptance page open until registration and automatic login finish', async () => {
-  let finish: ((response: Response) => void) | undefined
+  const registration = pendingResponse()
   let current = { ...alice, isAdmin: true }
   vi.stubGlobal('fetch', async (path: string) => {
     if (path === '/api/account') return Response.json(current)
-    if (path === '/api/auth/web/register')
-      return new Promise<Response>((resolve) => {
-        finish = resolve
-      })
+    if (path === '/api/auth/web/register') return registration.promise
     if (path === '/api/auth/web/login') {
       current = { ...alice, id: 'new-account' }
       return Response.json(current)
@@ -438,18 +435,52 @@ it('keeps the acceptance page open until registration and automatic login finish
   await flushPromises()
   await router.push('/connexion')
   expect(router.currentRoute.value.name).toBe('accept-invitation')
-  finish!(Response.json({ ...alice, id: 'new-account' }, { status: 201 }))
+  registration.resolve(Response.json({ ...alice, id: 'new-account' }, { status: 201 }))
   await flushPromises()
   expect(router.currentRoute.value.path).toBe('/')
   expect(page.text()).toContain('Votre espace est encore vide')
 })
 
-it('does not automatically sign in after another tab changes the session during registration', async () => {
+it('does not replace a login queued ahead of registration', async () => {
+  vi.stubGlobal('navigator', { locks })
+  const bob = { ...alice, id: 'bob', username: 'Bob' }
+  let current: typeof alice | null = null
+  const reading = pendingResponse()
+  vi.stubGlobal('fetch', async (path: string, options: RequestInit) => {
+    if (path === '/api/account')
+      return current ? Response.json(current) : new Response(null, { status: 401 })
+    if (path === '/api/admin/invitations') return reading.promise
+    if (path === '/api/auth/web/register') return Response.json(alice, { status: 201 })
+    if (path === '/api/auth/web/login') {
+      current = JSON.parse(String(options.body)).identifier === 'Bob' ? bob : alice
+      return Response.json(current)
+    }
+    throw new Error(`Unexpected request: ${path}`)
+  })
+  const { page } = await open('/accept-invitation#token=' + 'F'.repeat(64))
+  await page.get('input[name="username"]').setValue('Alice')
+  await page.get('input[name="password"]').setValue('a-long-private-password')
+  const read = api('/admin/invitations')
+  const switching = useSession(createPinia()).login('Bob', 'another-account-password')
+  await page.get('form').trigger('submit')
+  reading.resolve(Response.json([]))
+  await Promise.all([read, switching])
+  await vi.waitFor(() => expect(page.find('[role="alert"]').exists()).toBe(true))
+  expect(page.text()).toContain('Votre compte est créé')
+  expect(current).toEqual(bob)
+})
+
+it('offers the login form even after another tab changes the session during registration', async () => {
   let logins = 0
+  let switched = false
   vi.stubGlobal('fetch', async (path: string) => {
-    if (path === '/api/account') return new Response(null, { status: 401 })
+    if (path === '/api/account')
+      return switched
+        ? Response.json({ ...alice, id: 'bob', username: 'Bob' })
+        : new Response(null, { status: 401 })
     if (path === '/api/auth/web/register') {
-      localStorage.setItem(sessionVersionKey, 'logged-out-in-another-tab')
+      switched = true
+      localStorage.setItem(sessionVersionKey, 'logged-in-in-another-tab')
       return Response.json(alice, { status: 201 })
     }
     if (path === '/api/auth/web/login') {
@@ -466,21 +497,25 @@ it('does not automatically sign in after another tab changes the session during 
   expect(logins).toBe(0)
   expect(page.text()).toContain('Votre compte est créé')
   expect(page.find('form').exists()).toBe(false)
+  window.dispatchEvent(
+    new StorageEvent('storage', { key: sessionVersionKey, storageArea: localStorage }),
+  )
+  await flushPromises()
+  await page.get('a').trigger('click')
+  await flushPromises()
+  expect(page.find('input[name="identifier"]').exists()).toBe(true)
 })
 
 it('preserves administrator input and an invitation created during same-session verification', async () => {
   const link = 'https://shelf.example.test/accept-invitation#token=' + 'F'.repeat(64)
-  let finish: ((response: Response) => void) | undefined
+  const creation = pendingResponse()
   let unavailable = false
   vi.stubGlobal('fetch', async (path: string, options?: RequestInit) => {
     if (path === '/api/account')
       return unavailable
         ? new Response(null, { status: 503 })
         : Response.json({ ...alice, isAdmin: true })
-    if (path === '/api/admin/invitations' && options?.method === 'POST')
-      return new Promise<Response>((resolve) => {
-        finish = resolve
-      })
+    if (path === '/api/admin/invitations' && options?.method === 'POST') return creation.promise
     if (path === '/api/admin/invitations') return Response.json([])
     if (path === '/api/auth/logout') return new Response(null, { status: 204 })
     throw new Error(`Unexpected request: ${path}`)
@@ -505,7 +540,7 @@ it('preserves administrator input and an invitation created during same-session 
   await flushPromises()
   window.dispatchEvent(new Event('focus'))
   await flushPromises()
-  finish!(
+  creation.resolve(
     Response.json(
       {
         id: 'new-invitation',
@@ -536,6 +571,44 @@ it('does not render administration or call its API for an ordinary account even 
   const { page, router } = await open('/administration/invitations')
   expect(router.currentRoute.value.path).toBe('/')
   expect(page.text()).not.toContain('Administration')
+})
+
+it('does not confirm an earlier copy on a new invitation', async () => {
+  const copying = pendingResponse<void>()
+  let clipboard = ''
+  vi.stubGlobal('navigator', {
+    clipboard: {
+      writeText: async (link: string) => {
+        await copying.promise
+        clipboard = link
+      },
+    },
+  })
+  vi.stubGlobal('fetch', async (path: string, options: RequestInit) => {
+    if (path === '/api/account') return Response.json({ ...alice, isAdmin: true })
+    if (options.method === 'POST') {
+      const { email } = JSON.parse(String(options.body))
+      return Response.json({ id: email, email, link: `link-${email}` }, { status: 201 })
+    }
+    return Response.json([])
+  })
+  const { page } = await open('/administration/invitations')
+  async function invite(email: string) {
+    await page.get('input[name="email"]').setValue(email)
+    await page.get('form').trigger('submit')
+    await flushPromises()
+  }
+  await invite('a@example.test')
+  await page
+    .findAll('button')
+    .find((b) => b.text() === 'Copier le lien')!
+    .trigger('click')
+  await invite('b@example.test')
+  copying.resolve()
+  await flushPromises()
+  expect(clipboard).toBe('link-a@example.test')
+  expect(page.text()).toContain('Invitation créée pour b@example.test')
+  expect(page.text()).not.toContain('Lien copié')
 })
 
 it('keeps the refreshed invitation list when the initial read finishes last', async () => {

@@ -114,14 +114,16 @@ async function revoke(invitation: Invitation) {
 }
 
 async function copy() {
-  if (!issued.value) return
+  const invitation = issued.value
+  if (!invitation) return
+  let message: string
   try {
-    await navigator.clipboard.writeText(issued.value.link)
-    copyMessage.value = 'Lien copié. Transmettez-le uniquement à la personne invitée.'
+    await navigator.clipboard.writeText(invitation.link)
+    message = 'Lien copié. Transmettez-le uniquement à la personne invitée.'
   } catch {
-    copyMessage.value =
-      'Copie impossible. Sélectionnez le lien ci-dessus et copiez-le manuellement.'
+    message = 'Copie impossible. Sélectionnez le lien ci-dessus et copiez-le manuellement.'
   }
+  if (issued.value === invitation) copyMessage.value = message
 }
 
 onMounted(load)
