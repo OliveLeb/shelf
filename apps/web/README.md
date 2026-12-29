@@ -96,6 +96,12 @@ aucune liste. Les octets passent directement du navigateur au S3 par PUT signé,
 avec les en-têtes fournis par l’API et sans cookies API (`withCredentials=false`).
 Seules la déclaration et la confirmation utilisent le transport API habituel.
 
+Le chemin affiché provient des listes parcourues et reste en mémoire, sans nom
+dans l’URL. Sur un lien direct ou après rechargement, seul l’identifiant du
+dossier est connu. Une nouvelle session repart de la racine, sans reprendre
+la destination de la précédente. Si le sélecteur rend le focus avant de livrer
+le fichier, l’envoi attend la vérification de la même session.
+
 Configurer le [CORS MinIO local](../../infra/README.md#origine-du-navigateur-et-envois-directs)
 sur la même origine HTTPS exacte que le web. Dans l’orb, `.amp/services.yaml`
 fixe `https://localhost:3000` ; adapter cette valeur et redémarrer le service

@@ -279,6 +279,14 @@ it.each([
   expect(router.currentRoute.value.fullPath).toBe(expected)
 })
 
+const ticket = {
+  id: 'upload',
+  method: 'PUT',
+  headers: { 'Content-Type': 'text/plain' },
+  partSize: 7,
+  parts: [{ number: 1, url: 'https://s3.example.test/signed' }],
+}
+
 class S3Request extends EventTarget {
   upload = new EventTarget()
   status = 200
@@ -322,13 +330,7 @@ it('keeps an upload in its original folder across navigation and publishes only 
       return Response.json(published ? [{ ...folder, kind: 'file', name: 'preuve.txt' }] : [])
     if (path === '/api/uploads') {
       declaration = JSON.parse(options!.body as string)
-      return Response.json({
-        id: 'upload',
-        method: 'PUT',
-        headers: { 'Content-Type': 'text/plain' },
-        partSize: 7,
-        parts: [{ number: 1, url: 'https://s3.example.test/signed' }],
-      })
+      return Response.json(ticket)
     }
     if (path === '/api/uploads/upload/complete')
       return new Promise<Response>((resolve) => {
@@ -342,7 +344,9 @@ it('keeps an upload in its original folder across navigation and publishes only 
   const { page, router } = await open()
   await page.get('a[href*="/dossiers/"]').trigger('click')
   await flushPromises()
+  expect(router.currentRoute.value.fullPath).toBe(`/dossiers/${folderA.id}`)
   await chooseFile(page)
+  expect(page.get('aside').text()).toContain('Dossier A')
   expect(declaration).toMatchObject({ parentId: folderA.id, name: 'preuve.txt', size: 7 })
   expect(page.text()).toContain('Finalisation')
   expect(page.find('tbody').exists()).toBe(false)
@@ -372,14 +376,7 @@ it.each(['network', 'name_conflict'])(
         return Response.json(alice)
       }
       if (path === '/api/spaces/personal/elements') return Response.json([])
-      if (path === '/api/uploads')
-        return Response.json({
-          id: 'upload',
-          method: 'PUT',
-          headers: { 'Content-Type': 'text/plain' },
-          partSize: 7,
-          parts: [{ number: 1, url: 'https://s3.example.test/signed' }],
-        })
+      if (path === '/api/uploads') return Response.json(ticket)
       if (path === '/api/uploads/upload/complete') {
         if (failure === 'network') throw new TypeError('Connection lost')
         return Response.json({ error: failure }, { status: 409 })
@@ -408,6 +405,50 @@ it.each(['network', 'name_conflict'])(
   },
 )
 
+it.each(['alice', 'bob'])(
+  'checks the account before accepting a picker result after focus: %s',
+  async (id) => {
+    const check = pendingResponse()
+    let checking = false
+    let declarations = 0
+    const folderId = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+    let reads = 0
+    vi.stubGlobal('XMLHttpRequest', S3Request)
+    vi.stubGlobal('fetch', async (path: string) => {
+      if (path === '/api/account') return checking ? check.promise : Response.json(alice)
+      if (path === `/api/folders/${folderId}/elements`) {
+        reads++
+        return Response.json([])
+      }
+      if (path === '/api/spaces/personal/elements') return Response.json([])
+      if (path === '/api/uploads') {
+        declarations++
+        return Response.json(ticket)
+      }
+      if (path === '/api/uploads/upload/complete') return Response.json({ id: 'published' })
+      throw new Error(`Unexpected request: ${path}`)
+    })
+    const { page, router } = await open(`/dossiers/${folderId}`)
+    const picker = page.get('input[type="file"]').element
+    checking = true
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+    expect(picker.isConnected).toBe(true)
+    await chooseFile(page)
+    expect(declarations).toBe(0)
+    check.resolve(Response.json({ ...alice, id, username: id }))
+    await flushPromises()
+    if (id === 'alice') {
+      expect(declarations).toBe(1)
+      expect(page.get('aside').text()).toContain('Terminé')
+    } else {
+      expect(declarations).toBe(0)
+      expect(reads).toBe(1)
+      expect(router.currentRoute.value.path).toBe('/')
+    }
+  },
+)
+
 it('interrupts revoked-session uploads and never carries them into the next account', async () => {
   let revoked = false
   let interrupted = false
@@ -428,23 +469,21 @@ it('interrupts revoked-session uploads and never carries them into the next acco
       return revoked ? new Response(null, { status: 404 }) : Response.json([])
     if (path === '/api/auth/web/login')
       return Response.json({ ...alice, id: 'bob', username: 'Bob' })
-    if (path === '/api/uploads')
-      return Response.json({
-        id: 'upload',
-        method: 'PUT',
-        headers: {},
-        partSize: 7,
-        parts: [{ number: 1, url: 'https://s3.example.test/signed' }],
-      })
+    if (path === '/api/uploads') return Response.json(ticket)
     throw new Error(`Unexpected request: ${path}`)
   })
   const { page, router } = await open(`/dossiers/${folderId}?nom=Dossier+privé+Alice`)
+  expect(router.currentRoute.value.fullPath).toBe(`/dossiers/${folderId}`)
+  expect(page.text()).not.toContain('Dossier privé Alice')
+  expect(page.text()).not.toContain('Cet espace vous appartient')
+  expect(page.text()).toContain(folderId)
   await chooseFile(page)
   expect(page.get('aside').text()).toContain('preuve.txt')
   revoked = true
   window.dispatchEvent(new Event('focus'))
   await flushPromises()
   expect(interrupted).toBe(true)
+  expect(router.currentRoute.value.fullPath).not.toContain(folderId)
   expect(page.find('aside').exists()).toBe(false)
   await page.get('input[name="identifier"]').setValue('Bob')
   await page.get('input[name="password"]').setValue('another-account-password')

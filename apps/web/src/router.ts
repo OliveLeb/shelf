@@ -21,10 +21,7 @@ export function destination(router: Router, value: unknown, isAdmin = false) {
   )
     return '/'
   const route = router.resolve(value)
-  // Folder access is checked by the server on every list/declaration request.
-  return route.name === 'personal' ||
-    route.name === 'folder' ||
-    (route.name === 'invitations' && isAdmin)
+  return route.name === 'personal' || (route.name === 'invitations' && isAdmin)
     ? route.fullPath
     : '/'
 }
@@ -35,6 +32,7 @@ export function sessionRedirect(
   status: ReturnType<typeof useSession>['status'],
   isAdmin = false,
 ) {
+  if (route.name === 'folder' && status === 'anonymous') return { name: 'login' }
   if (route.meta.protected && status === 'anonymous')
     return { name: 'login', query: { retour: route.fullPath } }
   if (route.meta.admin && status === 'authenticated' && !isAdmin) return '/'
@@ -66,11 +64,13 @@ export function makeRouter(pinia: Pinia, history: RouterHistory = createWebHisto
   })
   router.beforeEach(async (to) => {
     const session = useSession(pinia)
+    if (to.name === 'folder' && 'nom' in to.query) return { path: to.path, replace: true }
     if (session.status === 'checking') {
       // The public page must remove its secret fragment even if /account stalls.
       if (to.name === 'accept-invitation') void session.verify()
       else await session.verify()
     }
+    if (to.name === 'folder') to.meta.privacyEpoch = session.privacyEpoch
     return sessionRedirect(router, to, session.status, session.account?.isAdmin)
   })
   return router

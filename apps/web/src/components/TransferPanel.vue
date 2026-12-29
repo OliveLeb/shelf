@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { shallowRef } from 'vue'
-import { useTransfers, type Transfer } from '../stores/transfers'
+import { isActive, useTransfers, type Transfer } from '../stores/transfers'
 
 const transfers = useTransfers()
 const expanded = shallowRef(true)
@@ -68,11 +68,7 @@ const bytes = new Intl.NumberFormat('fr-FR', {
           </div>
           <p class="break-words text-xs text-muted">Destination : {{ item.destination.label }}</p>
           <div
-            v-if="
-              item.status === 'uploading' ||
-              item.status === 'declaring' ||
-              item.status === 'finalizing'
-            "
+            v-if="isActive(item)"
             role="progressbar"
             :aria-label="`Envoi de ${item.name}`"
             :aria-valuenow="item.status === 'uploading' ? item.loaded : undefined"

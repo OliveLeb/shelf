@@ -1,7 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vite-plus/test'
-import { createMemoryHistory, createRouter } from 'vue-router'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import HomePage from './HomePage.vue'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -32,7 +32,7 @@ it('retries a failed root listing and displays the real elements', async () => {
     ],
   })
   await router.push('/')
-  const page = mount(HomePage, { global: { plugins: [createPinia(), router] } })
+  const page = mount(RouterView, { global: { plugins: [createPinia(), router] } })
   await flushPromises()
   expect(page.get('[role="alert"]').text()).toContain('Impossible de charger')
   await page

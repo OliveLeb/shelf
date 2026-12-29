@@ -1,6 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, shallowRef, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onMounted, onUnmounted, shallowRef, watch } from 'vue'
+import {
+  onBeforeRouteLeave,
+  onBeforeRouteUpdate,
+  useRoute,
+  useRouter,
+  type RouteLocationNormalized,
+} from 'vue-router'
 import { ApiError } from '../api'
 import { useSession } from '../stores/session'
 import { useTransfers } from '../stores/transfers'
@@ -19,18 +25,30 @@ const route = useRoute()
 const router = useRouter()
 const loading = shallowRef(true)
 const error = shallowRef(false)
-const parentId = computed(() =>
-  typeof route.params.folderId === 'string' ? route.params.folderId : null,
-)
-const folderName = computed(() =>
-  !loading.value && !error.value && typeof route.query.nom === 'string'
-    ? route.query.nom
-    : 'Dossier',
-)
-const destinationLabel = computed(() =>
-  parentId.value ? `Espace personnel / ${folderName.value}` : 'Espace personnel',
-)
+// App keys the page by path and session. Only a parent listing can supply a name.
+const parentId = typeof route.params.folderId === 'string' ? route.params.folderId : null
+const folderName = typeof route.meta.folderName === 'string' ? route.meta.folderName : 'Dossier'
+const destinationLabel =
+  typeof route.meta.folderPath === 'string'
+    ? route.meta.folderPath
+    : parentId
+      ? `Dossier ${parentId}`
+      : 'Espace personnel'
 const elements = shallowRef<Element[]>([])
+
+function identifyChild(to: RouteLocationNormalized) {
+  if (to.name !== 'folder') return
+  const child = elements.value.find(
+    (item) => item.kind === 'folder' && item.id === to.params.folderId,
+  )
+  if (child) {
+    to.meta.folderName = child.name
+    to.meta.folderPath = `${destinationLabel} / ${child.name}`
+  }
+}
+onBeforeRouteLeave(identifyChild)
+onBeforeRouteUpdate(identifyChild)
+
 let controller: AbortController | undefined
 const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium' })
 const size = new Intl.NumberFormat('fr-FR', {
@@ -49,7 +67,7 @@ async function load() {
   error.value = false
   try {
     const result = await session.request<Element[]>(
-      parentId.value ? `/folders/${parentId.value}/elements` : '/spaces/personal/elements',
+      parentId ? `/folders/${parentId}/elements` : '/spaces/personal/elements',
       {
         signal: current.signal,
       },
@@ -58,13 +76,8 @@ async function load() {
   } catch (cause) {
     if (!current.signal.aborted) {
       error.value = true
-      // A previous account's folder URL is not an authorized destination for
-      // the next account. Do not display its old label or keep that URL.
-      if (
-        parentId.value &&
-        cause instanceof ApiError &&
-        (cause.status === 403 || cause.status === 404)
-      )
+      // Access may have been withdrawn since the parent listing was loaded.
+      if (parentId && cause instanceof ApiError && (cause.status === 403 || cause.status === 404))
         await router.replace('/')
     }
   } finally {
@@ -75,7 +88,7 @@ async function load() {
 function selectFile(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
-  if (file) void transfers.start(file, { parentId: parentId.value, label: destinationLabel.value })
+  if (file && input.isConnected) void transfers.start(file, { parentId, label: destinationLabel })
   input.value = ''
 }
 
@@ -92,7 +105,17 @@ const downloadError = shallowRef(false)
 watch(
   () => transfers.publication,
   (event) => {
-    if (event && event.parentId === parentId.value) void load()
+    if (event && event.parentId === parentId && session.status === 'authenticated') void load()
+  },
+)
+watch(
+  () => session.status,
+  (status) => {
+    if (status === 'authenticated') void load()
+    else {
+      controller?.abort()
+      elements.value = []
+    }
   },
 )
 onMounted(load)
@@ -106,11 +129,18 @@ onUnmounted(() => controller?.abort())
     >
     <div class="mb-8 flex flex-wrap items-start justify-between gap-4">
       <div>
-        <p class="mb-2 text-xs font-medium uppercase tracking-widest text-primary">Mon espace</p>
+        <p
+          v-if="!parentId || route.meta.folderName"
+          class="mb-2 text-xs font-medium uppercase tracking-widest text-primary"
+        >
+          {{ parentId ? 'Dossier' : 'Mon espace' }}
+        </p>
         <h1 class="break-words text-2xl font-semibold tracking-tight sm:text-3xl">
           {{ parentId ? folderName : 'Espace personnel' }}
         </h1>
-        <p class="mt-2 text-sm text-muted">Destination de l’envoi : {{ destinationLabel }}</p>
+        <p class="mt-2 break-words text-sm text-muted">
+          Destination de l’envoi : {{ destinationLabel }}
+        </p>
       </div>
       <div class="flex items-center gap-2">
         <label
@@ -130,7 +160,7 @@ onUnmounted(() => controller?.abort())
           color="neutral"
           variant="ghost"
           icon="i-lucide-refresh-cw"
-          label="Actualiser l’espace personnel"
+          :label="parentId ? 'Actualiser le dossier' : 'Actualiser l’espace personnel'"
           :ui="{ label: 'sr-only' }"
           @click="session.verify"
         />
@@ -140,7 +170,7 @@ onUnmounted(() => controller?.abort())
       Impossible de préparer le téléchargement.
     </p>
     <section
-      aria-label="Contenu de l’espace personnel"
+      :aria-label="parentId ? 'Contenu du dossier' : 'Contenu de l’espace personnel'"
       :aria-busy="loading"
       class="overflow-hidden rounded-xl border border-default bg-default"
     >
@@ -150,13 +180,13 @@ onUnmounted(() => controller?.abort())
         class="flex min-h-64 items-center justify-center gap-3 p-8 text-sm text-muted"
       >
         <UIcon name="i-lucide-loader-circle" class="size-5 animate-spin" />
-        Chargement de votre espace…
+        Chargement…
       </div>
       <div
         v-else-if="error"
         class="flex min-h-64 flex-col items-center justify-center gap-5 p-8 text-center"
       >
-        <p role="alert" class="text-sm text-error">Impossible de charger votre espace personnel.</p>
+        <p role="alert" class="text-sm text-error">Impossible de charger le contenu.</p>
         <UButton color="neutral" variant="outline" @click="load">Réessayer</UButton>
       </div>
       <div
@@ -167,7 +197,9 @@ onUnmounted(() => controller?.abort())
         <div class="mb-5 rounded-2xl bg-primary/10 p-4 text-primary">
           <UIcon name="i-lucide-folder" class="size-7" />
         </div>
-        <h2 class="font-medium">Votre espace est encore vide</h2>
+        <h2 class="font-medium">
+          {{ parentId ? 'Ce dossier est vide' : 'Votre espace est encore vide' }}
+        </h2>
         <p class="mt-2 max-w-xs text-sm leading-relaxed text-muted">
           Vos fichiers et dossiers apparaîtront ici.
         </p>
@@ -196,7 +228,6 @@ onUnmounted(() => controller?.abort())
                   :to="{
                     name: 'folder',
                     params: { folderId: element.id },
-                    query: { nom: element.name },
                   }"
                   class="break-words text-primary underline-offset-4 hover:underline"
                   >{{ element.name }}</RouterLink
@@ -223,7 +254,7 @@ onUnmounted(() => controller?.abort())
         </tbody>
       </table>
     </section>
-    <p class="mt-5 text-xs text-muted">
+    <p v-if="!parentId" class="mt-5 text-xs text-muted">
       Cet espace vous appartient. Même les administrateurs n’ont pas accès à vos fichiers privés.
     </p>
   </main>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { fr } from '@nuxt/ui/locale'
-import { onMounted, onUnmounted, watch } from 'vue'
+import { computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { sessionVersionKey } from './api'
 import AppHeader from './components/AppHeader.vue'
@@ -13,14 +13,18 @@ const session = useSession()
 const transfers = useTransfers()
 const router = useRouter()
 const route = useRoute()
-
-watch(
-  () => session.status,
-  (status) => {
-    const redirect = sessionRedirect(router, route, status, session.account?.isAdmin)
-    if (redirect) void router.replace(redirect)
-  },
+const staleFolder = computed(
+  () => route.name === 'folder' && route.meta.privacyEpoch !== session.privacyEpoch,
 )
+
+watch([() => session.status, staleFolder], ([status, stale]) => {
+  if (stale && status === 'authenticated') {
+    void router.replace('/')
+    return
+  }
+  const redirect = sessionRedirect(router, route, status, session.account?.isAdmin)
+  if (redirect) void router.replace(redirect)
+})
 
 function refresh() {
   if (document.visibilityState === 'visible' && session.status === 'authenticated')
@@ -82,13 +86,13 @@ onUnmounted(() => {
       "
     />
     <div
-      v-if="route.meta.protected && session.account"
+      v-if="route.meta.protected && session.account && !staleFolder"
       v-show="session.status === 'authenticated'"
       class="flex min-h-dvh flex-col bg-muted/20"
     >
       <AppHeader v-if="session.status === 'authenticated'" />
       <RouterView
-        v-if="route.meta.admin ? session.account.isAdmin : session.status === 'authenticated'"
+        v-if="route.meta.admin ? session.account.isAdmin : session.status !== 'error'"
         :key="`${session.privacyEpoch}:${route.path}`"
         class="flex-1"
       />

@@ -19,15 +19,17 @@ export interface Transfer {
   error: string | null
 }
 
+export function isActive(item: Transfer) {
+  return item.status !== 'completed' && item.status !== 'error'
+}
+
 export const useTransfers = defineStore('transfers', () => {
   const session = useSession()
   const items = ref<Transfer[]>([])
-  const publication = shallowRef<{ parentId: string | null; revision: number } | null>(null)
+  const publication = shallowRef<UploadDestination | null>(null)
   // Files stay in memory after an error, never in serialized state or browser storage.
   const work = new Map<string, { file: File; controller: AbortController }>()
-  const active = computed(() =>
-    items.value.some((item) => ['declaring', 'uploading', 'finalizing'].includes(item.status)),
-  )
+  const active = computed(() => items.value.some(isActive))
 
   function clear() {
     for (const { controller } of work.values()) controller.abort()
@@ -39,7 +41,10 @@ export const useTransfers = defineStore('transfers', () => {
   watch(() => session.privacyEpoch, clear, { flush: 'sync' })
 
   async function start(file: File, destination: UploadDestination) {
-    if (session.status !== 'authenticated') return
+    // The native picker can restore focus before it delivers the file.
+    const epoch = session.privacyEpoch
+    if (session.status === 'checking') await session.verify()
+    if (session.status !== 'authenticated' || epoch !== session.privacyEpoch) return
     const id = crypto.randomUUID()
     const controller = new AbortController()
     const { signal } = controller
@@ -81,10 +86,7 @@ export const useTransfers = defineStore('transfers', () => {
       signal.throwIfAborted()
       item.status = 'completed'
       work.delete(id)
-      publication.value = {
-        parentId: captured.parentId,
-        revision: (publication.value?.revision ?? 0) + 1,
-      }
+      publication.value = captured
     } catch (error) {
       if (signal.aborted) return
       const finalizing = item.status === 'finalizing'
