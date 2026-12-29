@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import AppHeader from '../components/AppHeader.vue'
 import ElementList from '../components/ElementList.vue'
 import FileDetails from '../components/FileDetails.vue'
 import { isUnavailable, type FolderContent } from '../storage'
@@ -84,25 +85,7 @@ onUnmounted(() => controller?.abort())
 
 <template>
   <div class="min-h-dvh bg-muted/20">
-    <header class="border-b border-default bg-default">
-      <div
-        class="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-5 py-5 sm:px-8"
-      >
-        <RouterLink
-          to="/"
-          class="text-2xl font-semibold tracking-tight text-primary focus-visible:outline-2 focus-visible:outline-primary"
-          >Shelf</RouterLink
-        >
-        <div class="flex min-w-0 items-center gap-3 sm:gap-6">
-          <span class="max-w-32 truncate text-sm text-muted sm:max-w-64">{{
-            session.account?.username
-          }}</span>
-          <UButton color="neutral" variant="outline" size="sm" @click="session.logout"
-            >Se déconnecter</UButton
-          >
-        </div>
-      </div>
-    </header>
+    <AppHeader />
     <main class="mx-auto max-w-5xl px-5 py-8 sm:px-8 sm:py-12">
       <nav v-if="content" aria-label="Fil d’Ariane" class="mb-6">
         <UBreadcrumb
