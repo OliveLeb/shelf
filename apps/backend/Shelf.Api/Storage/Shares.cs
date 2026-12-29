@@ -5,9 +5,17 @@ namespace Shelf.Api.Storage;
 public sealed partial class StorageTransaction
 {
     private const string Ancestors = """
-        WITH RECURSIVE ancestors(id, parent_id) AS (
-            SELECT id, parent_id FROM elements WHERE id=$1
-            UNION ALL SELECT e.id, e.parent_id FROM elements e JOIN ancestors a ON e.id=a.parent_id)
+        WITH RECURSIVE ancestors(id, parent_id, depth) AS (
+            SELECT id, parent_id, 0 FROM elements WHERE id=$1
+            UNION ALL SELECT e.id, e.parent_id, a.depth+1 FROM elements e JOIN ancestors a ON e.id=a.parent_id)
+        """;
+    private const string VisiblePath = Ancestors + """
+        , visible_path AS (
+            SELECT e.id, e.space_id, e.kind, e.name, s.owner_id, a.depth
+            FROM ancestors a JOIN elements e ON e.id=a.id JOIN spaces s ON s.id=e.space_id
+            WHERE e.trash_id IS NULL AND (s.owner_id IS NULL OR s.owner_id=$2 OR EXISTS (
+                SELECT 1 FROM shares sh JOIN ancestors granted ON granted.id=sh.element_id
+                WHERE sh.recipient_id=$2 AND granted.depth>=a.depth)))
         """;
     private sealed record ElementAccess(Guid Space, string Kind, Guid? Owner, bool CanWrite, bool CanManage);
 
@@ -15,17 +23,14 @@ public sealed partial class StorageTransaction
     /// A grant on any ancestor covers the element, so new descendants inherit access without copying grants.</summary>
     private async Task<ElementAccess> Access(Account account, Guid id, string missing = "element_not_found")
     {
-        var rows = await Query(Ancestors + """
-            SELECT e.space_id, e.kind, s.owner_id,
-                (s.owner_id IS NULL OR s.owner_id=$2 OR EXISTS (
+        var rows = await Query(VisiblePath + """
+            SELECT e.space_id, e.kind, e.owner_id,
+                (e.owner_id IS NULL OR e.owner_id=$2 OR EXISTS (
                     SELECT 1 FROM shares sh JOIN ancestors a ON a.id=sh.element_id
                     WHERE sh.recipient_id=$2 AND sh.level='write')),
-                (s.owner_id IS NULL OR s.owner_id=$2 OR NOT EXISTS (
+                (e.owner_id IS NULL OR e.owner_id=$2 OR NOT EXISTS (
                     SELECT 1 FROM shares sh WHERE sh.element_id=e.id))
-            FROM elements e JOIN spaces s ON s.id=e.space_id WHERE e.id=$1
-            AND e.trash_id IS NULL
-            AND (s.owner_id IS NULL OR s.owner_id=$2 OR EXISTS (
-                SELECT 1 FROM shares sh JOIN ancestors a ON a.id=sh.element_id WHERE sh.recipient_id=$2))
+            FROM visible_path e WHERE e.depth=0
             """, r => new ElementAccess(r.GetGuid(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetGuid(2), r.GetBoolean(3), r.GetBoolean(4)), id, account.Id);
         return rows.SingleOrDefault() ?? throw new StorageError(404, missing);
     }

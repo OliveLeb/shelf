@@ -210,11 +210,12 @@ public sealed class BrowseTests : TestInstance
             Assert.Equal(HttpStatusCode.NotFound, browse.StatusCode);
             Assert.Equal("folder_not_found", await Error(browse));
         }
-        foreach (var (query, error) in new[] { ("sort=type", "invalid_sort"), ("order=up", "invalid_order") })
+        foreach (var (query, error) in new[] { ("sort=type", "invalid_sort"), ("order=up", "invalid_order"), ("folderId=not-a-guid", "invalid_folder_id") })
         {
             var invalid = await owner.GetAsync($"/spaces/personal/browse?{query}");
             Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
             Assert.Equal(error, await Error(invalid));
+            Assert.True(invalid.Headers.CacheControl?.NoStore, query);
         }
         foreach (var space in new[] { "shared", "unknown" })
         {
@@ -222,7 +223,6 @@ public sealed class BrowseTests : TestInstance
             Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
             Assert.Equal("invalid_space", await Error(invalid));
         }
-        Assert.Equal(HttpStatusCode.BadRequest, (await owner.GetAsync("/spaces/personal/browse?folderId=not-a-guid")).StatusCode);
         Assert.Empty((await Json(await owner.GetAsync("/spaces/personal/browse"))).GetProperty("entries").EnumerateArray());
     }
 }

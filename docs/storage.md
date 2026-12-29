@@ -496,6 +496,7 @@ selon RFC 5987). Les requêtes partielles (`Range`) sont prises en charge par le
 | 400 | `invalid_share_level` | Niveau autre que `read` ou `write` (y compris absent) |
 | 400 | `invalid_recipient` | Destinataire inexistant, désactivé ou identique au propriétaire |
 | 400 | `invalid_space` | `space` autre que `personal` ou `common` |
+| 400 | `invalid_folder_id` | `folderId` fourni à la navigation mais mal formé (UUID attendu) |
 | 400 | `invalid_sort`, `invalid_order` | `sort` ou `order` inconnu |
 | 400 | `invalid_query` | Recherche absente, vide, uniquement composée d’espaces ou de plus de 255 caractères |
 | 401 | `authentication_required` | Session absente, expirée ou compte désactivé |
