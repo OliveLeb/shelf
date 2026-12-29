@@ -18,9 +18,9 @@ export const useSession = defineStore('session', () => {
   let version: string | null = null
   let verification: Promise<void> | undefined
 
-  function clear(next: typeof status.value) {
+  function clear(next: typeof status.value, keepAccount = false) {
     generation++
-    account.value = null
+    if (!keepAccount) account.value = null
     status.value = next
   }
 
@@ -33,7 +33,7 @@ export const useSession = defineStore('session', () => {
 
   function verify() {
     if (verification) return verification
-    clear('checking')
+    clear('checking', true)
     const current = generation
     verification = (async () => {
       try {
@@ -44,7 +44,8 @@ export const useSession = defineStore('session', () => {
         }
       } catch (error) {
         if (current === generation) {
-          clear(error instanceof ApiError && error.status === 401 ? 'anonymous' : 'error')
+          const rejected = error instanceof ApiError && error.status === 401
+          clear(rejected ? 'anonymous' : 'error', !rejected)
         }
       } finally {
         verification = undefined
@@ -60,13 +61,31 @@ export const useSession = defineStore('session', () => {
     await verify()
   }
 
-  async function login(identifier: string, password: string) {
-    const result = await api<Account>('/auth/web/login', {
-      method: 'POST',
-      body: JSON.stringify({ identifier, password, deviceName: 'Navigateur web' }),
-    })
+  function prepareLogin() {
+    // A failed account switch must not redirect the login page to the old account.
     clear('anonymous')
     logoutFailed.value = false
+  }
+
+  async function login(
+    identifier: string,
+    password: string,
+    registration?: { id: string; version: string | null },
+  ) {
+    prepareLogin()
+    let result = await api<Account>(
+      '/auth/web/login',
+      {
+        method: 'POST',
+        body: JSON.stringify({ identifier, password, deviceName: 'Navigateur web' }),
+      },
+      registration?.version,
+    )
+    if (registration) {
+      // A successful login response alone does not prove the browser accepted the cookie.
+      result = await api<Account>('/account', {}, result.version)
+      if (result.value.id !== registration.id) throw new SessionChangedError('Session changed')
+    }
     version = result.version
     accept(result.value)
   }
@@ -94,9 +113,12 @@ export const useSession = defineStore('session', () => {
 
   async function request<T>(path: string, options?: RequestInit) {
     const current = generation
+    const identity = account.value?.id
     try {
       const result = await api<T>(path, options, version)
-      if (current !== generation) throw new DOMException('Session changed', 'AbortError')
+      // A same-session check hides the form but must not discard a committed write's response.
+      if (current !== generation && (identity !== account.value?.id || version !== result.version))
+        throw new DOMException('Session changed', 'AbortError')
       return result.value
     } catch (error) {
       if (current === generation) {
@@ -107,5 +129,5 @@ export const useSession = defineStore('session', () => {
     }
   }
 
-  return { account, status, logoutFailed, verify, invalidate, login, logout, request }
+  return { account, status, logoutFailed, verify, invalidate, prepareLogin, login, logout, request }
 })
