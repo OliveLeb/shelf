@@ -1,8 +1,13 @@
+import { onUnmounted, shallowRef, watch, type Ref } from 'vue'
 import { ApiError } from './api'
+import { useSession } from './stores/session'
 
 export function isUnavailable(cause: unknown) {
   return cause instanceof ApiError && (cause.status === 404 || cause.status === 403)
 }
+
+export const folderCycleMessage =
+  'Un dossier ne peut pas être déplacé vers lui-même ou un de ses descendants.'
 
 export interface Capabilities {
   canDownload: boolean
@@ -40,6 +45,58 @@ export interface ElementContext {
 export interface FolderContent {
   context: ElementContext
   entries: ElementEntry[]
+}
+
+export function mutationFailure(cause: unknown) {
+  // A missing/5xx response cannot establish whether the write committed. Never offer a replay.
+  const unknown = !(cause instanceof ApiError) || cause.status === 0 || cause.status >= 500
+  const messages: Record<string, string> = {
+    invalid_name:
+      'Ce nom est invalide. Utilisez 1 à 255 caractères, sans / ni \\ ni caractère de contrôle, et un nom différent de « . » et « .. ».',
+    name_conflict:
+      'Un élément de ce nom existe déjà dans ce dossier. Aucun élément n’a été remplacé ni renommé automatiquement.',
+    folder_cycle: folderCycleMessage,
+  }
+  const message = unknown
+    ? 'Résultat inconnu : la réponse du serveur n’a pas été confirmée. Vérifiez la source et la destination avant toute nouvelle action. Aucun rejeu automatique.'
+    : (messages[cause.code ?? ''] ??
+      (cause.status === 403
+        ? 'Accès refusé : cette opération n’est pas autorisée.'
+        : cause.status === 404
+          ? 'L’élément ou le dossier est introuvable ou n’est plus accessible.'
+          : 'Le serveur a refusé cette opération. Aucun succès n’est confirmé.'))
+  return { unknown, message }
+}
+
+export function useFolderBrowse(requestPath: Ref<string>, formatError: (cause: unknown) => string) {
+  const session = useSession()
+  const content = shallowRef<FolderContent | null>(null)
+  const loading = shallowRef(false)
+  const error = shallowRef('')
+  let controller: AbortController | undefined
+
+  async function load() {
+    controller?.abort()
+    const current = new AbortController()
+    controller = current
+    content.value = null
+    loading.value = true
+    error.value = ''
+    try {
+      const result = await session.request<FolderContent>(requestPath.value, {
+        signal: current.signal,
+      })
+      if (!current.signal.aborted) content.value = result
+    } catch (cause) {
+      if (!current.signal.aborted) error.value = formatError(cause)
+    } finally {
+      if (!current.signal.aborted) loading.value = false
+    }
+  }
+
+  watch(requestPath, load, { immediate: true })
+  onUnmounted(() => controller?.abort())
+  return { content, loading, error, load }
 }
 
 export const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium' })
