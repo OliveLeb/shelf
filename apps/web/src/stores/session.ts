@@ -61,18 +61,31 @@ export const useSession = defineStore('session', () => {
     await verify()
   }
 
-  async function login(identifier: string, password: string, expectedVersion?: string | null) {
+  function prepareLogin() {
     // A failed account switch must not redirect the login page to the old account.
     clear('anonymous')
     logoutFailed.value = false
-    const result = await api<Account>(
+  }
+
+  async function login(
+    identifier: string,
+    password: string,
+    registration?: { id: string; version: string | null },
+  ) {
+    prepareLogin()
+    let result = await api<Account>(
       '/auth/web/login',
       {
         method: 'POST',
         body: JSON.stringify({ identifier, password, deviceName: 'Navigateur web' }),
       },
-      expectedVersion,
+      registration?.version,
     )
+    if (registration) {
+      // A successful login response alone does not prove the browser accepted the cookie.
+      result = await api<Account>('/account', {}, result.version)
+      if (result.value.id !== registration.id) throw new SessionChangedError('Session changed')
+    }
     version = result.version
     accept(result.value)
   }
@@ -116,5 +129,5 @@ export const useSession = defineStore('session', () => {
     }
   }
 
-  return { account, status, logoutFailed, verify, invalidate, login, logout, request }
+  return { account, status, logoutFailed, verify, invalidate, prepareLogin, login, logout, request }
 })

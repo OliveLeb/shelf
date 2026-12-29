@@ -29,6 +29,7 @@ const listError = shallowRef('')
 const actionError = shallowRef('')
 const copyMessage = shallowRef('')
 const controller = new AbortController()
+let latestLoad = 0
 const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })
 const statusLabels = {
   consumed: 'Utilisée',
@@ -46,20 +47,22 @@ function state(invitation: Invitation) {
 
 async function load() {
   if (controller.signal.aborted) return
+  const current = ++latestLoad
   loading.value = true
   listError.value = ''
   try {
-    invitations.value = await session.request<Invitation[]>('/admin/invitations', {
+    const result = await session.request<Invitation[]>('/admin/invitations', {
       signal: controller.signal,
     })
+    if (current === latestLoad) invitations.value = result
   } catch (cause) {
-    if (!controller.signal.aborted)
+    if (current === latestLoad && !controller.signal.aborted)
       listError.value =
         cause instanceof ApiError && cause.status === 403
           ? 'L’administration est réservée aux administrateurs.'
           : 'Impossible de charger les invitations. Réessayez explicitement.'
   } finally {
-    loading.value = false
+    if (current === latestLoad) loading.value = false
   }
 }
 

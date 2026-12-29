@@ -48,7 +48,10 @@ async function submit() {
     created.value = true
     token = ''
     try {
-      await session.login(result.value.username, password.value, result.version)
+      await session.login(result.value.username, password.value, {
+        id: result.value.id,
+        version: result.version,
+      })
       pending.value = false
       await router.replace('/')
     } catch {
@@ -56,7 +59,12 @@ async function submit() {
         'Votre compte est créé, mais la connexion automatique n’a pas pu être confirmée. Connectez-vous pour continuer ; ne recommencez pas l’inscription.'
     }
   } catch (cause) {
-    if (cause instanceof ApiError && cause.code === 'invalid_token') {
+    if (cause instanceof ApiError && cause.status === 201) {
+      // The invitation was consumed even if the account JSON was interrupted.
+      created.value = true
+      token = ''
+      session.prepareLogin()
+    } else if (cause instanceof ApiError && cause.code === 'invalid_token') {
       rejected.value = true
       token = ''
     } else {
@@ -72,7 +80,7 @@ async function submit() {
                 : 'Impossible de confirmer la création du compte. Si la requête a abouti, essayez de vous connecter. Sinon, réessayez explicitement avec ce lien.'
     }
   } finally {
-    password.value = ''
+    if (created.value || rejected.value) password.value = ''
     pending.value = false
   }
 }

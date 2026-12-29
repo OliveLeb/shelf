@@ -26,9 +26,17 @@ const folder = {
   addedAt: '2026-10-24T12:00:00Z',
 }
 
-async function open(path = '/') {
+function pendingResponse() {
+  let resolve!: (response: Response) => void
+  const promise = new Promise<Response>((finish) => {
+    resolve = finish
+  })
+  return { promise, resolve }
+}
+
+async function open(path = '/', history = createMemoryHistory()) {
   const pinia = createPinia()
-  const router = makeRouter(pinia, createMemoryHistory())
+  const router = makeRouter(pinia, history)
   await router.push(path)
   const page = mount(App, { attachTo: document.body, global: { plugins: [pinia, router] } })
   await flushPromises()
@@ -271,21 +279,57 @@ it.each([
   expect(router.currentRoute.value.fullPath).toBe(expected)
 })
 
-it.each([false, true])(
-  'keeps a created account distinct from failed automatic login (previous session: %s)',
-  async (signedIn) => {
+it('removes the invitation fragment while the account request is still pending', async () => {
+  const account = pendingResponse()
+  vi.stubGlobal('fetch', () => account.promise)
+  const history = createMemoryHistory()
+  const opening = open('/accept-invitation#token=' + 'A'.repeat(64), history)
+  await flushPromises()
+  const locationWhilePending = history.location
+  account.resolve(new Response(null, { status: 401 }))
+  await opening
+  expect(locationWhilePending).toBe('/accept-invitation')
+})
+
+it('keeps invitation credentials locally after a network failure without replaying registration', async () => {
+  let attempts = 0
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path === '/api/account') return new Response(null, { status: 401 })
+    if (path === '/api/auth/web/register') attempts++
+    throw new TypeError('Offline')
+  })
+  const { page } = await open('/accept-invitation#token=' + 'A'.repeat(64))
+  const username = page.get<HTMLInputElement>('input[name="username"]')
+  const password = page.get<HTMLInputElement>('input[name="password"]')
+  await username.setValue('Alice')
+  await password.setValue('a-long-private-password')
+  await page.get('form').trigger('submit')
+  await flushPromises()
+  expect(page.get('[role="alert"]').text()).toContain('Impossible de confirmer')
+  expect(attempts).toBe(1)
+  expect(username.element.value).toBe('Alice')
+  expect(password.element.value).toBe('a-long-private-password')
+})
+
+it.each(['login failed', 'missing cookie', 'previous account', 'truncated 201'])(
+  'offers login without replaying a confirmed registration: %s',
+  async (failure) => {
     let created = false
     vi.stubGlobal('fetch', async (path: string) => {
       if (path === '/api/account')
-        return signedIn
-          ? Response.json({ ...alice, isAdmin: true })
+        return failure !== 'missing cookie'
+          ? Response.json({ ...alice, id: 'previous', isAdmin: true })
           : new Response(null, { status: 401 })
       if (path === '/api/auth/web/register') {
         if (created) throw new Error('Registration must not be replayed')
         created = true
+        if (failure === 'truncated 201') return new Response('{', { status: 201 })
         return Response.json(alice, { status: 201 })
       }
-      if (path === '/api/auth/web/login') return new Response(null, { status: 503 })
+      if (path === '/api/auth/web/login')
+        return failure === 'login failed'
+          ? new Response(null, { status: 503 })
+          : Response.json(alice)
       throw new Error(`Unexpected request: ${path}`)
     })
     const { page, router } = await open('/accept-invitation#token=' + 'A'.repeat(64))
@@ -373,13 +417,17 @@ it('reads a replacement invitation opened on the same page after a missing link'
 
 it('keeps the acceptance page open until registration and automatic login finish', async () => {
   let finish: ((response: Response) => void) | undefined
+  let current = { ...alice, isAdmin: true }
   vi.stubGlobal('fetch', async (path: string) => {
-    if (path === '/api/account') return Response.json({ ...alice, isAdmin: true })
+    if (path === '/api/account') return Response.json(current)
     if (path === '/api/auth/web/register')
       return new Promise<Response>((resolve) => {
         finish = resolve
       })
-    if (path === '/api/auth/web/login') return Response.json({ ...alice, id: 'new-account' })
+    if (path === '/api/auth/web/login') {
+      current = { ...alice, id: 'new-account' }
+      return Response.json(current)
+    }
     if (path === '/api/spaces/personal/elements') return Response.json([])
     throw new Error(`Unexpected request: ${path}`)
   })
@@ -488,6 +536,34 @@ it('does not render administration or call its API for an ordinary account even 
   const { page, router } = await open('/administration/invitations')
   expect(router.currentRoute.value.path).toBe('/')
   expect(page.text()).not.toContain('Administration')
+})
+
+it('keeps the refreshed invitation list when the initial read finishes last', async () => {
+  const initial = pendingResponse()
+  const invitation = {
+    id: 'new',
+    email: 'new@example.test',
+    createdAt: '2026-10-25T10:00:00Z',
+    expiresAt: '2099-11-01T10:00:00Z',
+    revoked: false,
+    consumed: false,
+  }
+  let created = false
+  vi.stubGlobal('fetch', async (path: string, options?: RequestInit) => {
+    if (path === '/api/account') return Response.json({ ...alice, isAdmin: true })
+    if (options?.method === 'POST') {
+      created = true
+      return Response.json({ ...invitation, link: 'https://example.test/link' }, { status: 201 })
+    }
+    return created ? Response.json([invitation]) : initial.promise
+  })
+  const { page } = await open('/administration/invitations')
+  await page.get('input[name="email"]').setValue(invitation.email)
+  await page.get('form').trigger('submit')
+  await flushPromises()
+  initial.resolve(Response.json([]))
+  await flushPromises()
+  expect(page.findAll('button').some((b) => b.text().startsWith('Révoquer'))).toBe(true)
 })
 
 it('shows a new invitation’s secret only in its initial display, copies it and revokes through the list', async () => {
