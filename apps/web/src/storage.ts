@@ -1,3 +1,9 @@
+import { ApiError } from './api'
+
+export function isUnavailable(cause: unknown) {
+  return cause instanceof ApiError && (cause.status === 404 || cause.status === 403)
+}
+
 export interface Capabilities {
   canDownload: boolean
   canAdd: boolean

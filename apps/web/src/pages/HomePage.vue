@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { computed, onUnmounted, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ApiError } from '../api'
 import ElementList from '../components/ElementList.vue'
 import FileDetails from '../components/FileDetails.vue'
-import type { FolderContent } from '../storage'
+import { isUnavailable, type FolderContent } from '../storage'
 import { useSession } from '../stores/session'
 
 const session = useSession()
@@ -16,9 +15,11 @@ const error = shallowRef('')
 const folderId = computed(() =>
   typeof route.params.folderId === 'string' ? route.params.folderId : '',
 )
-const sort = computed(() =>
-  ['name', 'addedAt', 'size'].includes(String(route.query.tri)) ? String(route.query.tri) : 'name',
-)
+const sorts = { name: 'Nom', addedAt: 'Date d’ajout', size: 'Taille' }
+const sort = computed(() => {
+  const value = route.query.tri
+  return typeof value === 'string' && Object.hasOwn(sorts, value) ? value : 'name'
+})
 const order = computed(() => (route.query.ordre === 'desc' ? 'desc' : 'asc'))
 const filter = computed({
   get: () => (typeof route.query.filtre === 'string' ? route.query.filtre : ''),
@@ -59,19 +60,19 @@ async function load() {
     if (!current.signal.aborted) content.value = result
   } catch (cause) {
     if (!current.signal.aborted)
-      error.value =
-        cause instanceof ApiError && (cause.status === 404 || cause.status === 403)
-          ? 'Ce dossier est introuvable ou vous n’y avez plus accès.'
-          : 'Impossible de charger ce dossier. Vérifiez votre connexion puis réessayez.'
+      error.value = isUnavailable(cause)
+        ? 'Ce dossier est introuvable ou vous n’y avez plus accès.'
+        : 'Impossible de charger ce dossier. Vérifiez votre connexion puis réessayez.'
   } finally {
     if (!current.signal.aborted) loading.value = false
   }
 }
 function inspect(id: string) {
-  void router.push({ query: { ...route.query, fichier: id } })
+  void router.push({ query: { ...route.query, fichier: id }, state: { fromListing: true } })
 }
 function closeDetails() {
-  void router.replace({ query: { ...route.query, fichier: undefined } })
+  if (router.options.history.state.fromListing) router.back()
+  else void router.replace({ query: { ...route.query, fichier: undefined } })
 }
 function changeSort(value: string) {
   void router.push({ query: { ...route.query, tri: value } })
@@ -149,9 +150,7 @@ onUnmounted(() => controller?.abort())
             class="mt-1 block w-36 rounded-md border-0 bg-default px-2.5 py-1.5 text-base/5 text-highlighted ring ring-inset ring-accented focus-visible:outline-2 focus-visible:outline-primary md:text-sm"
             @change="changeSort(($event.target as HTMLSelectElement).value)"
           >
-            <option value="name">Nom</option>
-            <option value="addedAt">Date d’ajout</option>
-            <option value="size">Taille</option>
+            <option v-for="(label, value) in sorts" :key="value" :value="value">{{ label }}</option>
           </select>
         </label>
         <UButton

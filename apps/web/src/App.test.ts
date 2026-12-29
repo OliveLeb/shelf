@@ -86,10 +86,11 @@ it('does not restore a late private response after logout or reuse it for the ne
       throw new Error(`Unexpected request: ${path}`)
     }),
   )
-  const { page } = await open()
+  const { page, router } = await open('/?filtre=confidentiel')
   const logout = page.findAll('button').find((button) => button.text() === 'Se déconnecter')!
   await logout.trigger('click')
   await flushPromises()
+  expect(router.currentRoute.value.fullPath).toBe('/connexion')
   await page.get('input[name="identifier"]').setValue('Bob')
   await page.get('input[name="password"]').setValue('another-account-password')
   await page.get('form').trigger('submit')
@@ -97,6 +98,7 @@ it('does not restore a late private response after logout or reuse it for the ne
   pendingRoot!(browse([folder]))
   await flushPromises()
   expect(page.text()).toContain('Bob')
+  expect(page.get<HTMLInputElement>('#folder-filter').element.value).toBe('')
   expect(page.text()).toContain('Votre espace est encore vide')
   expect(page.text()).not.toContain('Dossier privé Alice')
 })

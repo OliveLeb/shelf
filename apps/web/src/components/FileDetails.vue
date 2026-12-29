@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, shallowRef } from 'vue'
 import { ApiError } from '../api'
-import { date, size, type ElementContext } from '../storage'
+import { date, isUnavailable, size, type ElementContext } from '../storage'
 import { useSession } from '../stores/session'
 
 const { fileId } = defineProps<{ fileId: string }>()
@@ -15,7 +15,7 @@ const controller = new AbortController()
 
 function fail(cause: unknown) {
   if (controller.signal.aborted) return
-  if (cause instanceof ApiError && (cause.status === 404 || cause.status === 403)) {
+  if (isUnavailable(cause)) {
     context.value = null
     error.value = 'Ce fichier est introuvable ou vous n’y avez plus accès.'
     emit('unavailable', fileId)
@@ -82,7 +82,6 @@ onUnmounted(() => controller.abort())
         type="button"
         aria-label="Fermer les informations"
         class="absolute end-4 top-4 rounded-md p-2 text-muted hover:bg-elevated focus-visible:outline-2 focus-visible:outline-primary"
-        @click="emit('close')"
       >
         <UIcon name="i-lucide-x" class="size-5" />
       </button>
@@ -92,7 +91,9 @@ onUnmounted(() => controller.abort())
       <template v-else>
         <div v-if="error" class="mb-5 space-y-4">
           <p role="alert" class="text-sm text-error">{{ error }}</p>
-          <UButton color="neutral" variant="outline" @click="load">Réessayer</UButton>
+          <UButton color="neutral" variant="outline" @click="context ? download() : load()"
+            >Réessayer</UButton
+          >
         </div>
         <template v-if="context?.element">
           <h2 class="mb-6 break-words text-lg font-semibold">{{ context.element.name }}</h2>

@@ -120,6 +120,62 @@ it('distinguishes no matches from empty content and removes stale names when dir
   expect(page.text()).not.toContain(folder.name)
 })
 
+it('retries the failed download and returns to the parent in one Back after closing details', async () => {
+  let offline = true
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path.endsWith('/download'))
+      return offline
+        ? new Response(null, { status: 503 })
+        : Response.json({ url: 'https://storage.test/letter' })
+    if (path.endsWith('/context'))
+      return Response.json({
+        ...browse().context,
+        element: file,
+        capabilities: { canDownload: true },
+      })
+    return Response.json(path.includes('folderId=') ? browse([file], folder) : browse([folder]))
+  })
+  const { page, router } = await open()
+  await page.get(`a[href="/dossiers/${folder.id}"]`).trigger('click')
+  await flushPromises()
+  await page
+    .findAll('button')
+    .find((button) => button.text().startsWith(file.name))!
+    .trigger('click')
+  await flushPromises()
+  const dialog = document.querySelector('[role="dialog"]')!
+  const buttons = () => Array.from(dialog.querySelectorAll('button'))
+  buttons()
+    .find((button) => button.textContent?.includes('Télécharger'))!
+    .click()
+  await flushPromises()
+  expect(dialog.querySelector('[role="alert"]')).not.toBeNull()
+  offline = false
+  let destination = ''
+  function capture(event: MouseEvent) {
+    if (event.target instanceof HTMLAnchorElement) {
+      event.preventDefault()
+      destination = event.target.href
+    }
+  }
+  document.addEventListener('click', capture)
+  try {
+    buttons()
+      .find((button) => button.textContent?.includes('Réessayer'))!
+      .click()
+    await flushPromises()
+    expect.soft(destination).toBe('https://storage.test/letter')
+  } finally {
+    document.removeEventListener('click', capture)
+  }
+  dialog.querySelector<HTMLButtonElement>('[aria-label="Fermer les informations"]')!.click()
+  await flushPromises()
+  expect(router.currentRoute.value.fullPath).toBe(`/dossiers/${folder.id}`)
+  router.back()
+  await flushPromises()
+  expect(router.currentRoute.value.fullPath).toBe('/')
+})
+
 it('uses the authorized file context and removes stale information and selection when downloading is refused', async () => {
   let fileGone = false
   vi.stubGlobal('fetch', async (path: string) => {

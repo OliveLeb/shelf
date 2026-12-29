@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, shallowRef, watch } from 'vue'
-import { date, size, type ElementEntry } from '../storage'
+import { date, size, type ElementEntry, type StorageElement } from '../storage'
 
 const { entries, filter, atRoot } = defineProps<{
   entries: ElementEntry[]
@@ -8,6 +8,11 @@ const { entries, filter, atRoot } = defineProps<{
   atRoot: boolean
 }>()
 const emit = defineEmits<{ inspect: [id: string]; clearFilter: [] }>()
+function openAction(element: StorageElement) {
+  return element.kind === 'folder'
+    ? { to: `/dossiers/${element.id}` }
+    : { onClick: () => emit('inspect', element.id) }
+}
 const selected = shallowRef<string[]>([])
 const visible = computed(() =>
   entries.filter(({ element }) =>
@@ -68,24 +73,15 @@ function toggle(id: string, checked: boolean) {
         {{ selected.length }}
         {{ selected.length === 1 ? 'élément sélectionné' : 'éléments sélectionnés' }}
       </p>
-      <template v-if="single">
-        <UButton
-          v-if="single.element.kind === 'file'"
-          size="sm"
-          variant="outline"
-          color="neutral"
-          @click="emit('inspect', single.element.id)"
-          >Informations</UButton
-        >
-        <UButton
-          v-else
-          size="sm"
-          variant="outline"
-          color="neutral"
-          :to="`/dossiers/${single.element.id}`"
-          >Ouvrir le dossier</UButton
-        >
-      </template>
+      <UButton
+        v-if="single"
+        size="sm"
+        variant="outline"
+        color="neutral"
+        v-bind="openAction(single.element)"
+      >
+        {{ single.element.kind === 'file' ? 'Informations' : 'Ouvrir le dossier' }}
+      </UButton>
       <UButton size="sm" variant="ghost" color="neutral" @click="selected = []"
         >Désélectionner</UButton
       >
@@ -144,20 +140,16 @@ function toggle(id: string, checked: boolean) {
                 class="hidden size-5 shrink-0 text-primary min-[420px]:block"
               />
               <div class="min-w-0">
-                <RouterLink
-                  v-if="element.kind === 'folder'"
-                  :to="`/dossiers/${element.id}`"
-                  class="block break-words font-medium hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"
-                  >{{ element.name }}<span class="sr-only"> (dossier)</span></RouterLink
-                >
-                <button
-                  v-else
-                  type="button"
+                <ULink
+                  raw
+                  v-bind="openAction(element)"
                   class="block max-w-full break-words text-left font-medium hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"
-                  @click="emit('inspect', element.id)"
                 >
-                  {{ element.name }}<span class="sr-only"> (fichier)</span>
-                </button>
+                  {{ element.name
+                  }}<span class="sr-only">
+                    ({{ element.kind === 'folder' ? 'dossier' : 'fichier' }})</span
+                  >
+                </ULink>
                 <p class="mt-1 text-xs text-muted sm:hidden">
                   {{ date.format(new Date(element.addedAt)) }}
                 </p>
