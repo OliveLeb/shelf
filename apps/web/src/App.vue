@@ -9,10 +9,20 @@ import { useSession } from './stores/session'
 const session = useSession()
 const router = useRouter()
 const route = useRoute()
+let activeAccountId = session.account?.id
 
 watch(
   () => session.status,
   (status) => {
+    // A route already displayed for one account is not a new login destination.
+    if (status === 'authenticated' || status === 'anonymous') {
+      const changed = activeAccountId && activeAccountId !== session.account?.id
+      activeAccountId = session.account?.id
+      if (changed && route.meta.protected) {
+        void router.replace(status === 'anonymous' ? '/connexion' : '/')
+        return
+      }
+    }
     const redirect = sessionRedirect(router, route, status, session.account?.isAdmin)
     if (redirect) void router.replace(redirect)
   },

@@ -21,7 +21,9 @@ export function destination(router: Router, value: unknown, isAdmin = false) {
   )
     return '/'
   const route = router.resolve(value)
-  return route.name === 'personal' || (route.name === 'invitations' && isAdmin)
+  return route.name === 'personal' ||
+    route.name === 'folder' ||
+    (route.name === 'invitations' && isAdmin)
     ? route.fullPath
     : '/'
 }
@@ -44,6 +46,12 @@ export function makeRouter(pinia: Pinia, history: RouterHistory = createWebHisto
     history,
     routes: [
       { path: '/', name: 'personal', component: HomePage, meta: { protected: true } },
+      {
+        path: '/dossiers/:folderId',
+        name: 'folder',
+        component: HomePage,
+        meta: { protected: true },
+      },
       { path: '/connexion', name: 'login', component: LoginPage },
       { path: '/accept-invitation', name: 'accept-invitation', component: AcceptInvitationPage },
       {
