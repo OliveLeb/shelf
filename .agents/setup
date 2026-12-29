@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Idempotent setup for a fresh Amp orb: .NET SDK 10 + PostgreSQL 15 + MinIO.
-# Long-lived processes are NOT started here (they are stopped before snapshotting);
-# .agents/resume starts Postgres after activation and on every wake.
+# Idempotent setup for a fresh Amp orb: .NET SDK 10 + PostgreSQL + MinIO.
+# .agents/resume brings services back after snapshotting and on every wake.
 
 SUDO=""
 [ "$(id -u)" -eq 0 ] || SUDO="sudo"
@@ -88,6 +87,12 @@ else
 fi
 
 # --- Database role and database ----------------------------------------------
+# Orb package policy can prevent PostgreSQL from starting during installation.
+if ! $SUDO pg_ctlcluster "$PG_VERSION" main status >/dev/null; then
+  step "starting PostgreSQL $PG_VERSION"
+  $SUDO pg_ctlcluster "$PG_VERSION" main start
+fi
+
 step "ensuring role 'shelf' and database 'shelf'"
 if ! $SUDO -u postgres psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='shelf'" | grep -q 1; then
   $SUDO -u postgres psql -c "CREATE ROLE shelf WITH SUPERUSER LOGIN;"
