@@ -26,6 +26,18 @@ const folder = {
   addedAt: '2026-10-24T12:00:00Z',
 }
 
+function browse(elements: (typeof folder)[] = [], current: typeof folder | null = null) {
+  return Response.json({
+    context: {
+      space: { kind: 'personal' },
+      element: current,
+      ancestors: [],
+      capabilities: { canAdd: true },
+    },
+    entries: elements.map((element) => ({ element, capabilities: {} })),
+  })
+}
+
 function pendingResponse<T = Response>() {
   let resolve!: (response: T) => void
   const promise = new Promise<T>((finish) => {
@@ -50,7 +62,7 @@ it('verifies the server session at startup and removes private content when a re
     vi.fn(async (path: string) => {
       if (path === '/api/account')
         return revoked ? new Response('', { status: 401 }) : Response.json(alice)
-      if (path === '/api/spaces/personal/elements') return Response.json([folder])
+      if (path.startsWith('/api/spaces/personal/browse?')) return browse([folder])
       throw new Error(`Unexpected request: ${path}`)
     }),
   )
@@ -78,8 +90,8 @@ it('does not restore a late private response after logout or reuse it for the ne
       }
       if (path === '/api/auth/web/login')
         return Response.json({ ...alice, id: 'bob', username: 'Bob' })
-      if (path === '/api/spaces/personal/elements') {
-        if (signedOut) return Response.json([])
+      if (path.startsWith('/api/spaces/personal/browse?')) {
+        if (signedOut) return browse()
         return new Promise<Response>((resolve) => {
           pendingRoot = resolve
         })
@@ -87,17 +99,19 @@ it('does not restore a late private response after logout or reuse it for the ne
       throw new Error(`Unexpected request: ${path}`)
     }),
   )
-  const { page } = await open()
+  const { page, router } = await open('/?filtre=confidentiel')
   const logout = page.findAll('button').find((button) => button.text() === 'Se déconnecter')!
   await logout.trigger('click')
   await flushPromises()
+  expect(router.currentRoute.value.fullPath).toBe('/connexion')
   await page.get('input[name="identifier"]').setValue('Bob')
   await page.get('input[name="password"]').setValue('another-account-password')
   await page.get('form').trigger('submit')
   await flushPromises()
-  pendingRoot!(Response.json([folder]))
+  pendingRoot!(browse([folder]))
   await flushPromises()
   expect(page.text()).toContain('Bob')
+  expect(page.get<HTMLInputElement>('#folder-filter').element.value).toBe('')
   expect(page.text()).toContain('Votre espace est encore vide')
   expect(page.text()).not.toContain('Dossier privé Alice')
 })
@@ -156,8 +170,8 @@ it('rechecks identity when another tab logs in between account verification and 
       cookie = bob
       return Response.json(bob)
     }
-    if (path === '/api/spaces/personal/elements')
-      return Response.json([{ ...folder, name: `Dossier privé ${cookie.username}` }])
+    if (path.startsWith('/api/spaces/personal/browse?'))
+      return browse([{ ...folder, name: `Dossier privé ${cookie.username}` }])
     throw new Error(`Unexpected request: ${path}`)
   })
   const opening = open()
@@ -185,7 +199,7 @@ it('clears private content on a cross-tab logout and ignores an old verification
         release = () => resolve(Response.json(alice))
       })
     }
-    if (path === '/api/spaces/personal/elements') return Response.json([folder])
+    if (path.startsWith('/api/spaces/personal/browse?')) return browse([folder])
     throw new Error(`Unexpected request: ${path}`)
   })
   const { page, router } = await open()
@@ -236,7 +250,7 @@ it.each(['http', 'network'])(
     let failed = false
     vi.stubGlobal('fetch', async (path: string) => {
       if (path === '/api/account') return Response.json(alice)
-      if (path === '/api/spaces/personal/elements') return Response.json([folder])
+      if (path.startsWith('/api/spaces/personal/browse?')) return browse([folder])
       if (path === '/api/auth/logout') {
         if (failed) return new Response(null, { status: 204 })
         failed = true
@@ -262,6 +276,10 @@ it.each(['http', 'network'])(
 
 it.each([
   ['/?vue=liste#contenu', '/?vue=liste#contenu'],
+  [
+    '/dossiers/nested?tri=size&ordre=desc&filtre=été',
+    '/dossiers/nested?tri=size&ordre=desc&filtre=%C3%A9t%C3%A9',
+  ],
   ['https://evil.example/', '/'],
   ['//evil.example/', '/'],
   ['/\\evil.example/', '/'],
@@ -271,7 +289,7 @@ it.each([
     'fetch',
     vi.fn(async (path: string) => {
       if (path === '/api/account') return Response.json(alice)
-      if (path === '/api/spaces/personal/elements') return Response.json([])
+      if (path.startsWith('/api/spaces/personal/browse?')) return browse()
       throw new Error(`Unexpected request: ${path}`)
     }),
   )
@@ -325,9 +343,10 @@ it('keeps an upload in its original folder across navigation and publishes only 
   vi.stubGlobal('XMLHttpRequest', CheckedS3)
   vi.stubGlobal('fetch', async (path: string, options?: RequestInit) => {
     if (path === '/api/account') return Response.json(alice)
-    if (path === '/api/spaces/personal/elements') return Response.json([folderA])
-    if (path === `/api/folders/${folderA.id}/elements`)
-      return Response.json(published ? [{ ...folder, kind: 'file', name: 'preuve.txt' }] : [])
+    if (path.startsWith('/api/spaces/personal/browse?'))
+      return path.includes(`folderId=${folderA.id}`)
+        ? browse(published ? [{ ...folder, kind: 'file', name: 'preuve.txt' }] : [], folderA)
+        : browse([folderA])
     if (path === '/api/uploads') {
       declaration = JSON.parse(options!.body as string)
       return Response.json(ticket)
@@ -375,7 +394,7 @@ it.each(['network', 'name_conflict'])(
         if (verificationFails) throw new TypeError('Connection lost during verification')
         return Response.json(alice)
       }
-      if (path === '/api/spaces/personal/elements') return Response.json([])
+      if (path.startsWith('/api/spaces/personal/browse?')) return browse()
       if (path === '/api/uploads') return Response.json(ticket)
       if (path === '/api/uploads/upload/complete') {
         if (failure === 'network') throw new TypeError('Connection lost')
@@ -416,11 +435,11 @@ it.each(['alice', 'bob'])(
     vi.stubGlobal('XMLHttpRequest', S3Request)
     vi.stubGlobal('fetch', async (path: string) => {
       if (path === '/api/account') return checking ? check.promise : Response.json(alice)
-      if (path === `/api/folders/${folderId}/elements`) {
+      if (path.includes(`folderId=${folderId}`)) {
         reads++
-        return Response.json([])
+        return browse([], { ...folder, id: folderId })
       }
-      if (path === '/api/spaces/personal/elements') return Response.json([])
+      if (path.startsWith('/api/spaces/personal/browse?')) return browse()
       if (path === '/api/uploads') {
         declarations++
         return Response.json(ticket)
@@ -464,9 +483,11 @@ it('interrupts revoked-session uploads and never carries them into the next acco
   vi.stubGlobal('fetch', async (path: string) => {
     if (path === '/api/account')
       return revoked ? new Response(null, { status: 401 }) : Response.json(alice)
-    if (path === '/api/spaces/personal/elements') return Response.json([])
-    if (path === `/api/folders/${folderId}/elements`)
-      return revoked ? new Response(null, { status: 404 }) : Response.json([])
+    if (path.includes(`folderId=${folderId}`))
+      return revoked
+        ? new Response(null, { status: 404 })
+        : browse([], { ...folder, id: folderId, name: 'Archives' })
+    if (path.startsWith('/api/spaces/personal/browse?')) return browse()
     if (path === '/api/auth/web/login')
       return Response.json({ ...alice, id: 'bob', username: 'Bob' })
     if (path === '/api/uploads') return Response.json(ticket)
@@ -476,8 +497,9 @@ it('interrupts revoked-session uploads and never carries them into the next acco
   expect(router.currentRoute.value.fullPath).toBe(`/dossiers/${folderId}`)
   expect(page.text()).not.toContain('Dossier privé Alice')
   expect(page.text()).not.toContain('Cet espace vous appartient')
-  expect(page.text()).toContain(folderId)
+  expect(page.get('h1').text()).toBe('Archives')
   await chooseFile(page)
+  expect(page.get('aside').text()).toContain('Espace personnel / Archives')
   expect(page.get('aside').text()).toContain('preuve.txt')
   revoked = true
   window.dispatchEvent(new Event('focus'))
@@ -580,7 +602,7 @@ it('accepts an invitation after a session refresh and enters the new ordinary ac
       current = { ...alice, id: 'camille', username: 'Camille' }
       return Response.json(current)
     }
-    if (path === '/api/spaces/personal/elements') return Response.json([])
+    if (path.startsWith('/api/spaces/personal/browse?')) return browse()
     throw new Error(`Unexpected request: ${path}`)
   })
   const { page, router } = await open('/accept-invitation#token=' + secret)
@@ -642,7 +664,7 @@ it('keeps the acceptance page open until registration and automatic login finish
       current = { ...alice, id: 'new-account' }
       return Response.json(current)
     }
-    if (path === '/api/spaces/personal/elements') return Response.json([])
+    if (path.startsWith('/api/spaces/personal/browse?')) return browse()
     throw new Error(`Unexpected request: ${path}`)
   })
   const { page, router } = await open('/accept-invitation#token=' + 'F'.repeat(64))
@@ -782,7 +804,7 @@ it('preserves administrator input and an invitation created during same-session 
 it('does not render administration or call its API for an ordinary account even at a direct URL', async () => {
   vi.stubGlobal('fetch', async (path: string) => {
     if (path === '/api/account') return Response.json(alice)
-    if (path === '/api/spaces/personal/elements') return Response.json([])
+    if (path.startsWith('/api/spaces/personal/browse?')) return browse()
     throw new Error(`Unexpected request: ${path}`)
   })
   const { page, router } = await open('/administration/invitations')

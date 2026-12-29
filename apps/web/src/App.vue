@@ -13,11 +13,18 @@ const session = useSession()
 const transfers = useTransfers()
 const router = useRouter()
 const route = useRoute()
-const staleFolder = computed(
-  () => route.name === 'folder' && route.meta.privacyEpoch !== session.privacyEpoch,
+const staleDestination = computed(
+  () =>
+    route.meta.protected &&
+    route.fullPath !== '/' &&
+    route.meta.privacyEpoch !== session.privacyEpoch,
 )
 
-watch([() => session.status, staleFolder], ([status, stale]) => {
+watch([() => session.status, staleDestination], ([status, stale]) => {
+  if (route.meta.protected && status === 'anonymous') {
+    void router.replace('/connexion')
+    return
+  }
   if (stale && status === 'authenticated') {
     void router.replace('/')
     return
@@ -86,7 +93,7 @@ onUnmounted(() => {
       "
     />
     <div
-      v-if="route.meta.protected && session.account && !staleFolder"
+      v-if="route.meta.protected && session.account && !staleDestination"
       v-show="session.status === 'authenticated'"
       class="flex min-h-dvh flex-col bg-muted/20"
     >

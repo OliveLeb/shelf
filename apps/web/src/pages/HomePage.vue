@@ -1,261 +1,242 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, shallowRef, watch } from 'vue'
-import {
-  onBeforeRouteLeave,
-  onBeforeRouteUpdate,
-  useRoute,
-  useRouter,
-  type RouteLocationNormalized,
-} from 'vue-router'
-import { ApiError } from '../api'
+import { computed, onUnmounted, shallowRef, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import ElementList from '../components/ElementList.vue'
+import FileDetails from '../components/FileDetails.vue'
+import { isUnavailable, type FolderContent } from '../storage'
 import { useSession } from '../stores/session'
-import { useTransfers } from '../stores/transfers'
-
-interface Element {
-  id: string
-  kind: 'file' | 'folder'
-  name: string
-  size: number | null
-  addedAt: string
-}
+import { useTransfers, type UploadDestination } from '../stores/transfers'
 
 const session = useSession()
 const transfers = useTransfers()
 const route = useRoute()
 const router = useRouter()
+const content = shallowRef<FolderContent | null>(null)
 const loading = shallowRef(true)
-const error = shallowRef(false)
-// App keys the page by path and session. Only a parent listing can supply a name.
-const parentId = typeof route.params.folderId === 'string' ? route.params.folderId : null
-const folderName = typeof route.meta.folderName === 'string' ? route.meta.folderName : 'Dossier'
-const destinationLabel =
-  typeof route.meta.folderPath === 'string'
-    ? route.meta.folderPath
-    : parentId
-      ? `Dossier ${parentId}`
-      : 'Espace personnel'
-const elements = shallowRef<Element[]>([])
-
-function identifyChild(to: RouteLocationNormalized) {
-  if (to.name !== 'folder') return
-  const child = elements.value.find(
-    (item) => item.kind === 'folder' && item.id === to.params.folderId,
-  )
-  if (child) {
-    to.meta.folderName = child.name
-    to.meta.folderPath = `${destinationLabel} / ${child.name}`
-  }
-}
-onBeforeRouteLeave(identifyChild)
-onBeforeRouteUpdate(identifyChild)
-
-let controller: AbortController | undefined
-const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium' })
-const size = new Intl.NumberFormat('fr-FR', {
-  style: 'unit',
-  unit: 'byte',
-  notation: 'compact',
-  maximumFractionDigits: 1,
+const error = shallowRef('')
+const folderId = computed(() =>
+  typeof route.params.folderId === 'string' ? route.params.folderId : '',
+)
+const sorts = { name: 'Nom', addedAt: 'Date d’ajout', size: 'Taille' }
+const sort = computed(() => {
+  const value = route.query.tri
+  return typeof value === 'string' && Object.hasOwn(sorts, value) ? value : 'name'
 })
+const order = computed(() => (route.query.ordre === 'desc' ? 'desc' : 'asc'))
+const filter = computed({
+  get: () => (typeof route.query.filtre === 'string' ? route.query.filtre : ''),
+  set: (value) => {
+    void router.replace({ query: { ...route.query, filtre: value || undefined } })
+  },
+})
+const fileId = computed(() => (typeof route.query.fichier === 'string' ? route.query.fichier : ''))
+const title = computed(
+  () => content.value?.context.element?.name ?? (folderId.value ? 'Dossier' : 'Espace personnel'),
+)
+const breadcrumbs = computed(() => [
+  { label: 'Espace personnel', to: '/' },
+  ...(content.value?.context.ancestors.map((ancestor) => ({
+    label: ancestor.name,
+    to: `/dossiers/${ancestor.id}`,
+  })) ?? []),
+  ...(content.value?.context.element ? [{ label: content.value.context.element.name }] : []),
+])
+const destination = computed(() => {
+  const context = content.value?.context
+  if (!context?.capabilities.canAdd || context.space.kind !== 'personal') return null
+  return {
+    parentId: context.element?.id ?? null,
+    label: breadcrumbs.value.map((item) => item.label).join(' / '),
+  }
+})
+// Focus can refresh the listing between opening the picker and receiving change.
+const pickerDestination = shallowRef<UploadDestination | null>(null)
+function selectFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  const target = pickerDestination.value ?? destination.value
+  pickerDestination.value = null
+  if (file && input.isConnected && target) void transfers.start(file, target)
+  input.value = ''
+}
+const requestPath = computed(() => {
+  const query = new URLSearchParams({ sort: sort.value, order: order.value })
+  if (folderId.value) query.set('folderId', folderId.value)
+  return `/spaces/personal/browse?${query}`
+})
+let controller: AbortController | undefined
 
 async function load() {
   controller?.abort()
   const current = new AbortController()
   controller = current
-  elements.value = []
+  content.value = null
   loading.value = true
-  error.value = false
+  error.value = ''
   try {
-    const result = await session.request<Element[]>(
-      parentId ? `/folders/${parentId}/elements` : '/spaces/personal/elements',
-      {
-        signal: current.signal,
-      },
-    )
-    if (!current.signal.aborted) elements.value = result
+    const result = await session.request<FolderContent>(requestPath.value, {
+      signal: current.signal,
+    })
+    if (!current.signal.aborted) content.value = result
   } catch (cause) {
-    if (!current.signal.aborted) {
-      error.value = true
-      // Access may have been withdrawn since the parent listing was loaded.
-      if (parentId && cause instanceof ApiError && (cause.status === 403 || cause.status === 404))
-        await router.replace('/')
-    }
+    if (!current.signal.aborted)
+      error.value = isUnavailable(cause)
+        ? 'Ce dossier est introuvable ou vous n’y avez plus accès.'
+        : 'Impossible de charger ce dossier. Vérifiez votre connexion puis réessayez.'
   } finally {
     if (!current.signal.aborted) loading.value = false
   }
 }
-
-function selectFile(event: Event) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  if (file && input.isConnected) void transfers.start(file, { parentId, label: destinationLabel })
-  input.value = ''
+function inspect(id: string) {
+  void router.push({ query: { ...route.query, fichier: id }, state: { fromListing: true } })
+}
+function closeDetails() {
+  if (router.options.history.state.fromListing) router.back()
+  else void router.replace({ query: { ...route.query, fichier: undefined } })
+}
+function changeSort(value: string) {
+  void router.push({ query: { ...route.query, tri: value } })
 }
 
-async function download(id: string) {
-  try {
-    const link = await session.request<{ url: string }>(`/files/${id}/download`)
-    window.location.assign(link.url)
-  } catch {
-    downloadError.value = true
-  }
-}
-const downloadError = shallowRef(false)
-
-watch(
-  () => transfers.publication,
-  (event) => {
-    if (event && event.parentId === parentId && session.status === 'authenticated') void load()
-  },
-)
+watch(requestPath, load, { immediate: true })
 watch(
   () => session.status,
   (status) => {
     if (status === 'authenticated') void load()
-    else {
-      controller?.abort()
-      elements.value = []
-    }
   },
 )
-onMounted(load)
+watch(
+  () => transfers.publication,
+  (event) => {
+    if (event && event.parentId === (folderId.value || null) && session.status === 'authenticated')
+      void load()
+  },
+)
 onUnmounted(() => controller?.abort())
 </script>
 
 <template>
-  <main class="mx-auto w-full max-w-5xl px-5 py-10 sm:px-8 sm:py-14">
-    <RouterLink v-if="parentId" to="/" class="mb-5 inline-block text-sm text-primary underline"
-      >Retour à l’espace personnel</RouterLink
-    >
-    <div class="mb-8 flex flex-wrap items-start justify-between gap-4">
-      <div>
-        <p
-          v-if="!parentId || route.meta.folderName"
-          class="mb-2 text-xs font-medium uppercase tracking-widest text-primary"
-        >
-          {{ parentId ? 'Dossier' : 'Mon espace' }}
-        </p>
-        <h1 class="break-words text-2xl font-semibold tracking-tight sm:text-3xl">
-          {{ parentId ? folderName : 'Espace personnel' }}
-        </h1>
-        <p class="mt-2 break-words text-sm text-muted">
-          Destination de l’envoi : {{ destinationLabel }}
-        </p>
+  <div>
+    <main class="mx-auto max-w-5xl px-5 py-8 sm:px-8 sm:py-12">
+      <nav v-if="content" aria-label="Fil d’Ariane" class="mb-6">
+        <UBreadcrumb
+          as="div"
+          :items="breadcrumbs"
+          :ui="{ list: 'flex-wrap', linkLabel: 'whitespace-normal break-words' }"
+        />
+      </nav>
+      <div class="mb-7 flex flex-wrap items-start justify-between gap-4">
+        <div class="min-w-0">
+          <p class="mb-2 text-xs font-medium uppercase tracking-widest text-primary">Mon espace</p>
+          <h1 class="break-words text-2xl font-semibold tracking-tight sm:text-3xl">{{ title }}</h1>
+          <p class="mt-2 text-sm text-muted">
+            {{
+              folderId
+                ? 'Contenu de ce dossier uniquement.'
+                : 'Vos fichiers et dossiers, à la racine de votre espace.'
+            }}
+          </p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <label
+            class="relative inline-flex cursor-pointer items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-medium text-inverted hover:bg-primary/90 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary has-disabled:cursor-not-allowed has-disabled:opacity-50"
+          >
+            <UIcon name="i-lucide-upload" class="size-4" />
+            Envoyer un fichier
+            <input
+              type="file"
+              aria-label="Envoyer un fichier"
+              class="absolute inset-0 w-full cursor-pointer opacity-0"
+              :disabled="!destination && !pickerDestination"
+              @click="pickerDestination = destination"
+              @cancel="pickerDestination = null"
+              @change="selectFile"
+            />
+          </label>
+          <UButton
+            color="neutral"
+            variant="outline"
+            icon="i-lucide-refresh-cw"
+            :disabled="loading"
+            @click="session.status === 'authenticated' ? session.verify() : load()"
+            >Actualiser</UButton
+          >
+        </div>
       </div>
-      <div class="flex items-center gap-2">
-        <label
-          class="relative inline-flex cursor-pointer items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-medium text-inverted hover:bg-primary/90 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary has-disabled:cursor-not-allowed has-disabled:opacity-50"
-        >
-          <UIcon name="i-lucide-upload" class="size-4" />
-          Envoyer un fichier
-          <input
-            type="file"
-            aria-label="Envoyer un fichier"
-            class="absolute inset-0 w-full cursor-pointer opacity-0"
-            :disabled="loading || error"
-            @change="selectFile"
+      <div class="mb-5 flex flex-wrap items-end gap-3">
+        <UFormField label="Filtrer ce dossier" class="min-w-0 flex-1 basis-64">
+          <UInput
+            id="folder-filter"
+            v-model="filter"
+            placeholder="Un nom dans ce dossier…"
+            icon="i-lucide-search"
+            class="w-full"
           />
+        </UFormField>
+        <label class="block text-sm font-medium text-default">
+          Trier par
+          <select
+            id="folder-sort"
+            :value="sort"
+            class="mt-1 block w-36 rounded-md border-0 bg-default px-2.5 py-1.5 text-base/5 text-highlighted ring ring-inset ring-accented focus-visible:outline-2 focus-visible:outline-primary md:text-sm"
+            @change="changeSort(($event.target as HTMLSelectElement).value)"
+          >
+            <option v-for="(label, value) in sorts" :key="value" :value="value">{{ label }}</option>
+          </select>
         </label>
         <UButton
           color="neutral"
-          variant="ghost"
-          icon="i-lucide-refresh-cw"
-          :label="parentId ? 'Actualiser le dossier' : 'Actualiser l’espace personnel'"
-          :ui="{ label: 'sr-only' }"
-          @click="session.verify"
-        />
+          variant="outline"
+          :icon="order === 'asc' ? 'i-lucide-arrow-up' : 'i-lucide-arrow-down'"
+          @click="
+            router.push({ query: { ...route.query, ordre: order === 'asc' ? 'desc' : 'asc' } })
+          "
+          >{{ order === 'asc' ? 'Croissant' : 'Décroissant'
+          }}<span class="sr-only"> — inverser l’ordre</span></UButton
+        >
       </div>
-    </div>
-    <p v-if="downloadError" role="alert" class="mb-4 text-sm text-error">
-      Impossible de préparer le téléchargement.
-    </p>
-    <section
-      :aria-label="parentId ? 'Contenu du dossier' : 'Contenu de l’espace personnel'"
-      :aria-busy="loading"
-      class="overflow-hidden rounded-xl border border-default bg-default"
-    >
-      <div
-        v-if="loading"
-        role="status"
-        class="flex min-h-64 items-center justify-center gap-3 p-8 text-sm text-muted"
+      <section
+        aria-label="Contenu de l’espace personnel"
+        :aria-busy="loading"
+        class="overflow-hidden rounded-xl border border-default bg-default"
       >
-        <UIcon name="i-lucide-loader-circle" class="size-5 animate-spin" />
-        Chargement…
-      </div>
-      <div
-        v-else-if="error"
-        class="flex min-h-64 flex-col items-center justify-center gap-5 p-8 text-center"
-      >
-        <p role="alert" class="text-sm text-error">Impossible de charger le contenu.</p>
-        <UButton color="neutral" variant="outline" @click="load">Réessayer</UButton>
-      </div>
-      <div
-        v-else-if="elements.length === 0"
-        role="status"
-        class="flex min-h-72 flex-col items-center justify-center p-8 text-center"
-      >
-        <div class="mb-5 rounded-2xl bg-primary/10 p-4 text-primary">
-          <UIcon name="i-lucide-folder" class="size-7" />
+        <div
+          v-if="loading"
+          role="status"
+          class="flex min-h-64 items-center justify-center gap-3 p-8 text-sm text-muted"
+        >
+          <UIcon name="i-lucide-loader-circle" class="size-5 animate-spin" />Chargement du dossier…
         </div>
-        <h2 class="font-medium">
-          {{ parentId ? 'Ce dossier est vide' : 'Votre espace est encore vide' }}
-        </h2>
-        <p class="mt-2 max-w-xs text-sm leading-relaxed text-muted">
-          Vos fichiers et dossiers apparaîtront ici.
-        </p>
-      </div>
-      <table v-else class="w-full table-fixed text-left text-sm">
-        <caption class="sr-only">
-          Fichiers et dossiers de la destination
-        </caption>
-        <thead class="border-b border-default bg-muted/40 text-xs text-muted">
-          <tr>
-            <th scope="col" class="px-5 py-3 font-medium">Nom</th>
-            <th scope="col" class="w-28 px-5 py-3 text-right font-medium">Taille</th>
-            <th scope="col" class="hidden w-44 px-5 py-3 font-medium sm:table-cell">Ajouté le</th>
-          </tr>
-        </thead>
-        <tbody class="divide-y divide-default">
-          <tr v-for="element in elements" :key="element.id">
-            <td class="px-5 py-4">
-              <div class="flex items-center gap-3">
-                <UIcon
-                  :name="element.kind === 'folder' ? 'i-lucide-folder' : 'i-lucide-file'"
-                  class="size-5 shrink-0 text-primary"
-                />
-                <RouterLink
-                  v-if="element.kind === 'folder'"
-                  :to="{
-                    name: 'folder',
-                    params: { folderId: element.id },
-                  }"
-                  class="break-words text-primary underline-offset-4 hover:underline"
-                  >{{ element.name }}</RouterLink
-                >
-                <button
-                  v-else
-                  class="break-words text-left text-primary underline-offset-4 hover:underline"
-                  @click="download(element.id)"
-                >
-                  {{ element.name }}<span class="sr-only"> — Télécharger</span>
-                </button>
-                <span class="sr-only"
-                  >({{ element.kind === 'folder' ? 'dossier' : 'fichier' }})</span
-                >
-              </div>
-            </td>
-            <td class="px-5 py-4 text-right text-muted">
-              {{ element.size === null ? '—' : size.format(element.size) }}
-            </td>
-            <td class="hidden px-5 py-4 text-muted sm:table-cell">
-              {{ date.format(new Date(element.addedAt)) }}
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </section>
-    <p v-if="!parentId" class="mt-5 text-xs text-muted">
-      Cet espace vous appartient. Même les administrateurs n’ont pas accès à vos fichiers privés.
-    </p>
-  </main>
+        <div
+          v-else-if="error"
+          class="flex min-h-64 flex-col items-center justify-center gap-5 p-8 text-center"
+        >
+          <p role="alert" class="text-sm text-error">{{ error }}</p>
+          <UButton color="neutral" variant="outline" @click="load">Réessayer</UButton>
+          <RouterLink v-if="folderId" to="/" class="text-sm text-primary underline"
+            >Retour à l’espace personnel</RouterLink
+          >
+        </div>
+        <ElementList
+          v-else-if="content"
+          :key="folderId"
+          :entries="content.entries"
+          :filter="filter"
+          :at-root="!folderId"
+          @inspect="inspect"
+          @clear-filter="filter = ''"
+        />
+      </section>
+      <p v-if="!folderId" class="mt-5 text-xs leading-relaxed text-muted">
+        Cet espace vous appartient. Même les administrateurs n’ont pas accès à vos fichiers privés.
+      </p>
+    </main>
+    <FileDetails
+      v-if="fileId && !error && (!session.account || session.status === 'authenticated')"
+      :key="fileId"
+      :file-id="fileId"
+      @close="closeDetails"
+      @unavailable="load"
+    />
+  </div>
 </template>

@@ -90,5 +90,26 @@ public static class HttpEndpoints
         api.MapPost("/trash/{id:guid}/restore", async (Guid id, HttpContext h) => Results.Ok(await Db(h).Restore(Current(h), id))).Produces<Element>().WithSummary("Restore a trashed element");
         api.MapDelete("/trash/{id:guid}", async (Guid id, HttpContext h) => { await Db(h).Purge(Current(h), id); return Results.NoContent(); }).Produces(204).WithSummary("Permanently purge a trashed element");
         api.MapDelete("/spaces/{space}/trash", async (string space, HttpContext h) => { await Db(h).EmptyTrash(Current(h), space); return Results.NoContent(); }).Produces(204).WithSummary("Empty a space trash");
+        api.MapGet("/spaces/{space}/browse", async (string space, string? folderId, string? sort, string? order, HttpContext h) =>
+        {
+            // Bind as text so malformed UUIDs follow the storage JSON error contract.
+            Guid? folder = folderId is null ? null : Guid.TryParse(folderId, out var id)
+                ? id : throw new StorageError(400, "invalid_folder_id");
+            return TypedResults.Ok(await Db(h).Browse(Current(h), space, folder, sort, order));
+        })
+            .AddOpenApiOperationTransformer((operation, _, _) =>
+            {
+                if (operation.Parameters?.Single(p => p.Name == "folderId").Schema is Microsoft.OpenApi.OpenApiSchema schema)
+                    schema.Format = "uuid";
+                return Task.CompletedTask;
+            })
+            .WithSummary("Browse a personal or common folder")
+            .WithDescription("Returns the folder context and children with capabilities, folders first. Space is personal (owned by the account) or common. Omit folderId for the root. A malformed folderId returns 400 (invalid_folder_id). Sort is name (default), addedAt or size; order is asc (default) or desc. No server-side filtering.")
+            .Produces(400).Produces(401).Produces(404);
+        api.MapGet("/elements/{id:guid}/context", async (Guid id, HttpContext h) =>
+            TypedResults.Ok(await Db(h).Context(Current(h), id)))
+            .WithSummary("Get a visible element's context")
+            .WithDescription("Returns a file or folder, authorized ancestors root-first excluding itself, its personal/common/shared space and capabilities. Inaccessible parents are omitted, including parentId. Missing, trashed and unauthorized elements return 404.")
+            .Produces(401).Produces(404);
     }
 }
