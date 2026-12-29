@@ -1,32 +1,37 @@
 <script setup lang="ts">
 import { fr } from '@nuxt/ui/locale'
-import { onMounted, onUnmounted, watch } from 'vue'
+import { computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { sessionVersionKey } from './api'
+import AppHeader from './components/AppHeader.vue'
+import TransferPanel from './components/TransferPanel.vue'
 import { sessionRedirect } from './router'
 import { useSession } from './stores/session'
+import { useTransfers } from './stores/transfers'
 
 const session = useSession()
+const transfers = useTransfers()
 const router = useRouter()
 const route = useRoute()
-let activeAccountId = session.account?.id
-
-watch(
-  () => session.status,
-  (status) => {
-    // A route already displayed for one account is not a new login destination.
-    if (status === 'authenticated' || status === 'anonymous') {
-      const changed = activeAccountId && activeAccountId !== session.account?.id
-      activeAccountId = session.account?.id
-      if (changed && route.meta.protected) {
-        void router.replace(status === 'anonymous' ? '/connexion' : '/')
-        return
-      }
-    }
-    const redirect = sessionRedirect(router, route, status, session.account?.isAdmin)
-    if (redirect) void router.replace(redirect)
-  },
+const staleDestination = computed(
+  () =>
+    route.meta.protected &&
+    route.fullPath !== '/' &&
+    route.meta.privacyEpoch !== session.privacyEpoch,
 )
+
+watch([() => session.status, staleDestination], ([status, stale]) => {
+  if (route.meta.protected && status === 'anonymous') {
+    void router.replace('/connexion')
+    return
+  }
+  if (stale && status === 'authenticated') {
+    void router.replace('/')
+    return
+  }
+  const redirect = sessionRedirect(router, route, status, session.account?.isAdmin)
+  if (redirect) void router.replace(redirect)
+})
 
 function refresh() {
   if (document.visibilityState === 'visible' && session.status === 'authenticated')
@@ -38,16 +43,22 @@ function sessionChanged(event: StorageEvent) {
     void session.invalidate()
 }
 
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (transfers.active) event.preventDefault()
+}
+
 onMounted(() => {
   window.addEventListener('storage', sessionChanged)
   window.addEventListener('focus', refresh)
   window.addEventListener('pageshow', refresh)
+  window.addEventListener('beforeunload', beforeUnload)
   document.addEventListener('visibilitychange', refresh)
 })
 onUnmounted(() => {
   window.removeEventListener('storage', sessionChanged)
   window.removeEventListener('focus', refresh)
   window.removeEventListener('pageshow', refresh)
+  window.removeEventListener('beforeunload', beforeUnload)
   document.removeEventListener('visibilitychange', refresh)
 })
 </script>
@@ -75,17 +86,24 @@ onUnmounted(() => {
         >Réessayer</UButton
       >
     </main>
-    <div v-show="!route.meta.admin || session.status === 'authenticated'">
+    <RouterView
+      v-if="
+        !route.meta.protected &&
+        (route.name === 'accept-invitation' || session.status === 'anonymous')
+      "
+    />
+    <div
+      v-if="route.meta.protected && session.account && !staleDestination"
+      v-show="session.status === 'authenticated'"
+      class="flex min-h-dvh flex-col bg-muted/20"
+    >
+      <AppHeader v-if="session.status === 'authenticated'" />
       <RouterView
-        v-if="
-          route.meta.admin
-            ? session.account?.isAdmin
-            : (route.name === 'accept-invitation' ||
-                !['checking', 'error'].includes(session.status)) &&
-              (!route.meta.protected || session.status === 'authenticated')
-        "
-        :key="route.meta.protected ? session.account?.id : undefined"
+        v-if="route.meta.admin ? session.account.isAdmin : session.status !== 'error'"
+        :key="`${session.privacyEpoch}:${route.path}`"
+        class="flex-1"
       />
+      <TransferPanel v-if="session.status === 'authenticated'" />
     </div>
   </UApp>
 </template>

@@ -65,11 +65,14 @@ export function makeRouter(pinia: Pinia, history: RouterHistory = createWebHisto
   })
   router.beforeEach(async (to) => {
     const session = useSession(pinia)
+    if (to.name === 'folder' && 'nom' in to.query)
+      return { path: to.path, query: { ...to.query, nom: undefined }, replace: true }
     if (session.status === 'checking') {
       // The public page must remove its secret fragment even if /account stalls.
       if (to.name === 'accept-invitation') void session.verify()
       else await session.verify()
     }
+    if (to.meta.protected) to.meta.privacyEpoch = session.privacyEpoch
     return sessionRedirect(router, to, session.status, session.account?.isAdmin)
   })
   return router

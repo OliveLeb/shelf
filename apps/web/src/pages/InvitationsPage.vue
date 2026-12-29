@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, shallowRef } from 'vue'
 import { ApiError } from '../api'
-import AppHeader from '../components/AppHeader.vue'
 import { useSession } from '../stores/session'
 
 interface Invitation {
@@ -134,8 +133,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="min-h-dvh bg-muted/20">
-    <AppHeader />
+  <div>
     <main class="mx-auto max-w-5xl space-y-8 px-5 py-10 sm:px-8 sm:py-14">
       <div>
         <p class="mb-2 text-xs font-medium uppercase tracking-widest text-primary">

@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, onUnmounted, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import AppHeader from '../components/AppHeader.vue'
 import ElementList from '../components/ElementList.vue'
 import FileDetails from '../components/FileDetails.vue'
 import { isUnavailable, type FolderContent } from '../storage'
 import { useSession } from '../stores/session'
+import { useTransfers, type UploadDestination } from '../stores/transfers'
 
 const session = useSession()
+const transfers = useTransfers()
 const route = useRoute()
 const router = useRouter()
 const content = shallowRef<FolderContent | null>(null)
@@ -40,6 +41,24 @@ const breadcrumbs = computed(() => [
   })) ?? []),
   ...(content.value?.context.element ? [{ label: content.value.context.element.name }] : []),
 ])
+const destination = computed(() => {
+  const context = content.value?.context
+  if (!context?.capabilities.canAdd || context.space.kind !== 'personal') return null
+  return {
+    parentId: context.element?.id ?? null,
+    label: breadcrumbs.value.map((item) => item.label).join(' / '),
+  }
+})
+// Focus can refresh the listing between opening the picker and receiving change.
+const pickerDestination = shallowRef<UploadDestination | null>(null)
+function selectFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  const target = pickerDestination.value ?? destination.value
+  pickerDestination.value = null
+  if (file && input.isConnected && target) void transfers.start(file, target)
+  input.value = ''
+}
 const requestPath = computed(() => {
   const query = new URLSearchParams({ sort: sort.value, order: order.value })
   if (folderId.value) query.set('folderId', folderId.value)
@@ -79,13 +98,25 @@ function changeSort(value: string) {
   void router.push({ query: { ...route.query, tri: value } })
 }
 
-watch(requestPath, load, { immediate: true, flush: 'sync' })
+watch(requestPath, load, { immediate: true })
+watch(
+  () => session.status,
+  (status) => {
+    if (status === 'authenticated') void load()
+  },
+)
+watch(
+  () => transfers.publication,
+  (event) => {
+    if (event && event.parentId === (folderId.value || null) && session.status === 'authenticated')
+      void load()
+  },
+)
 onUnmounted(() => controller?.abort())
 </script>
 
 <template>
-  <div class="min-h-dvh bg-muted/20">
-    <AppHeader />
+  <div>
     <main class="mx-auto max-w-5xl px-5 py-8 sm:px-8 sm:py-12">
       <nav v-if="content" aria-label="Fil d’Ariane" class="mb-6">
         <UBreadcrumb
@@ -94,7 +125,7 @@ onUnmounted(() => controller?.abort())
           :ui="{ list: 'flex-wrap', linkLabel: 'whitespace-normal break-words' }"
         />
       </nav>
-      <div class="mb-7 flex items-start justify-between gap-4">
+      <div class="mb-7 flex flex-wrap items-start justify-between gap-4">
         <div class="min-w-0">
           <p class="mb-2 text-xs font-medium uppercase tracking-widest text-primary">Mon espace</p>
           <h1 class="break-words text-2xl font-semibold tracking-tight sm:text-3xl">{{ title }}</h1>
@@ -106,14 +137,31 @@ onUnmounted(() => controller?.abort())
             }}
           </p>
         </div>
-        <UButton
-          color="neutral"
-          variant="outline"
-          icon="i-lucide-refresh-cw"
-          :disabled="loading"
-          @click="session.status === 'authenticated' ? session.verify() : load()"
-          >Actualiser</UButton
-        >
+        <div class="flex flex-wrap gap-2">
+          <label
+            class="relative inline-flex cursor-pointer items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-medium text-inverted hover:bg-primary/90 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary has-disabled:cursor-not-allowed has-disabled:opacity-50"
+          >
+            <UIcon name="i-lucide-upload" class="size-4" />
+            Envoyer un fichier
+            <input
+              type="file"
+              aria-label="Envoyer un fichier"
+              class="absolute inset-0 w-full cursor-pointer opacity-0"
+              :disabled="!destination && !pickerDestination"
+              @click="pickerDestination = destination"
+              @cancel="pickerDestination = null"
+              @change="selectFile"
+            />
+          </label>
+          <UButton
+            color="neutral"
+            variant="outline"
+            icon="i-lucide-refresh-cw"
+            :disabled="loading"
+            @click="session.status === 'authenticated' ? session.verify() : load()"
+            >Actualiser</UButton
+          >
+        </div>
       </div>
       <div class="mb-5 flex flex-wrap items-end gap-3">
         <UFormField label="Filtrer ce dossier" class="min-w-0 flex-1 basis-64">
@@ -179,12 +227,12 @@ onUnmounted(() => controller?.abort())
           @clear-filter="filter = ''"
         />
       </section>
-      <p class="mt-5 text-xs leading-relaxed text-muted">
+      <p v-if="!folderId" class="mt-5 text-xs leading-relaxed text-muted">
         Cet espace vous appartient. Même les administrateurs n’ont pas accès à vos fichiers privés.
       </p>
     </main>
     <FileDetails
-      v-if="fileId && !error"
+      v-if="fileId && !error && (!session.account || session.status === 'authenticated')"
       :key="fileId"
       :file-id="fileId"
       @close="closeDetails"

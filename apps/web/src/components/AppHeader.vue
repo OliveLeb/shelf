@@ -1,7 +1,16 @@
 <script setup lang="ts">
+import { shallowRef } from 'vue'
 import { useSession } from '../stores/session'
+import { useTransfers } from '../stores/transfers'
 
 const session = useSession()
+const transfers = useTransfers()
+const confirmLogout = shallowRef(false)
+
+function logout() {
+  if (transfers.active) confirmLogout.value = true
+  else void session.logout()
+}
 </script>
 
 <template>
@@ -18,7 +27,13 @@ const session = useSession()
         <span class="max-w-32 truncate text-sm text-muted sm:max-w-64">{{
           session.account?.username
         }}</span>
-        <UButton color="neutral" variant="outline" size="sm" @click="session.logout"
+        <a
+          v-if="transfers.items.length"
+          href="#transfers"
+          class="text-sm text-primary underline underline-offset-4"
+          >Transferts ({{ transfers.items.length }})</a
+        >
+        <UButton color="neutral" variant="outline" size="sm" @click="logout"
           >Se déconnecter</UButton
         >
       </div>
@@ -40,5 +55,19 @@ const session = useSession()
         >
       </nav>
     </div>
+    <UModal
+      v-model:open="confirmLogout"
+      title="Quitter pendant un envoi ?"
+      description="La déconnexion interrompt les requêtes en cours et efface le suivi privé. Une publication déjà confirmée reste acquise ; une confirmation en cours peut avoir abouti."
+    >
+      <template #footer>
+        <div class="flex w-full flex-wrap justify-end gap-3">
+          <UButton color="neutral" variant="outline" @click="confirmLogout = false"
+            >Continuer les envois</UButton
+          >
+          <UButton color="error" @click="session.logout">Interrompre et se déconnecter</UButton>
+        </div>
+      </template>
+    </UModal>
   </header>
 </template>

@@ -14,13 +14,17 @@ export const useSession = defineStore('session', () => {
   const account = shallowRef<Account | null>(null)
   const status = shallowRef<'checking' | 'authenticated' | 'anonymous' | 'error'>('checking')
   const logoutFailed = shallowRef(false)
+  const privacyEpoch = shallowRef(0)
   let generation = 0
   let version: string | null = null
   let verification: Promise<void> | undefined
 
   function clear(next: typeof status.value, keepAccount = false) {
     generation++
-    if (!keepAccount) account.value = null
+    if (!keepAccount) {
+      privacyEpoch.value++
+      account.value = null
+    }
     status.value = next
   }
 
@@ -39,6 +43,8 @@ export const useSession = defineStore('session', () => {
       try {
         const result = await api<Account>('/account')
         if (current === generation) {
+          if (account.value && (account.value.id !== result.value.id || version !== result.version))
+            privacyEpoch.value++
           version = result.version
           accept(result.value)
         }
@@ -112,16 +118,14 @@ export const useSession = defineStore('session', () => {
   }
 
   async function request<T>(path: string, options?: RequestInit) {
-    const current = generation
-    const identity = account.value?.id
+    const current = privacyEpoch.value
     try {
       const result = await api<T>(path, options, version)
       // A same-session check hides the form but must not discard a committed write's response.
-      if (current !== generation && (identity !== account.value?.id || version !== result.version))
-        throw new DOMException('Session changed', 'AbortError')
+      if (current !== privacyEpoch.value) throw new DOMException('Session changed', 'AbortError')
       return result.value
     } catch (error) {
-      if (current === generation) {
+      if (current === privacyEpoch.value) {
         if (error instanceof SessionChangedError) await invalidate()
         else if (error instanceof ApiError && error.status === 401) clear('anonymous')
       }
@@ -129,5 +133,16 @@ export const useSession = defineStore('session', () => {
     }
   }
 
-  return { account, status, logoutFailed, verify, invalidate, prepareLogin, login, logout, request }
+  return {
+    account,
+    status,
+    logoutFailed,
+    privacyEpoch,
+    verify,
+    invalidate,
+    prepareLogin,
+    login,
+    logout,
+    request,
+  }
 })
