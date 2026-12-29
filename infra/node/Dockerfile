@@ -1,6 +1,6 @@
 # Node.js toolchain for the web and mobile workspaces (development only).
 # Keep the version in sync with .node-version.
-FROM node:24.22.1-bookworm-slim
+FROM node:26.15.1-bookworm-slim
 
 # Corepack provides the pnpm version pinned by the root package.json.
 ENV COREPACK_HOME=/home/node/.cache/corepack \
