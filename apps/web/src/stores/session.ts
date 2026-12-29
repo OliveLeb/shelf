@@ -17,16 +17,14 @@ export const useSession = defineStore('session', () => {
   const privacyEpoch = shallowRef(0)
   let generation = 0
   let version: string | null = null
-  let verifiedAccountId: string | null = null
   let verification: Promise<void> | undefined
 
-  function clear(next: typeof status.value, preserveWork = false) {
+  function clear(next: typeof status.value, keepAccount = false) {
     generation++
-    if (!preserveWork) {
+    if (!keepAccount) {
       privacyEpoch.value++
-      verifiedAccountId = null
+      account.value = null
     }
-    account.value = null
     status.value = next
   }
 
@@ -34,21 +32,18 @@ export const useSession = defineStore('session', () => {
     // Explicitly retain only public account fields, never a session secret.
     const { id, username, email, isAdmin, isActive } = value
     account.value = { id, username, email, isAdmin, isActive }
-    verifiedAccountId = id
     status.value = 'authenticated'
   }
 
   function verify() {
     if (verification) return verification
-    const previousId = verifiedAccountId
     clear('checking', true)
     const current = generation
     verification = (async () => {
       try {
         const result = await api<Account>('/account')
         if (current === generation) {
-          // A focus check may unmount pages, but does not end same-session work.
-          if ((previousId && previousId !== result.value.id) || version !== result.version)
+          if (account.value && (account.value.id !== result.value.id || version !== result.version))
             privacyEpoch.value++
           version = result.version
           accept(result.value)
@@ -56,8 +51,6 @@ export const useSession = defineStore('session', () => {
       } catch (error) {
         if (current === generation) {
           const rejected = error instanceof ApiError && error.status === 401
-          // A failed check proves neither revocation nor an account switch. Mask
-          // the UI, but retain work until identity can be checked conclusively.
           clear(rejected ? 'anonymous' : 'error', !rejected)
         }
       } finally {
@@ -74,13 +67,31 @@ export const useSession = defineStore('session', () => {
     await verify()
   }
 
-  async function login(identifier: string, password: string) {
-    const result = await api<Account>('/auth/web/login', {
-      method: 'POST',
-      body: JSON.stringify({ identifier, password, deviceName: 'Navigateur web' }),
-    })
+  function prepareLogin() {
+    // A failed account switch must not redirect the login page to the old account.
     clear('anonymous')
     logoutFailed.value = false
+  }
+
+  async function login(
+    identifier: string,
+    password: string,
+    registration?: { id: string; version: string | null },
+  ) {
+    prepareLogin()
+    let result = await api<Account>(
+      '/auth/web/login',
+      {
+        method: 'POST',
+        body: JSON.stringify({ identifier, password, deviceName: 'Navigateur web' }),
+      },
+      registration?.version,
+    )
+    if (registration) {
+      // A successful login response alone does not prove the browser accepted the cookie.
+      result = await api<Account>('/account', {}, result.version)
+      if (result.value.id !== registration.id) throw new SessionChangedError('Session changed')
+    }
     version = result.version
     accept(result.value)
   }
@@ -110,6 +121,7 @@ export const useSession = defineStore('session', () => {
     const current = privacyEpoch.value
     try {
       const result = await api<T>(path, options, version)
+      // A same-session check hides the form but must not discard a committed write's response.
       if (current !== privacyEpoch.value) throw new DOMException('Session changed', 'AbortError')
       return result.value
     } catch (error) {
@@ -121,5 +133,16 @@ export const useSession = defineStore('session', () => {
     }
   }
 
-  return { account, status, logoutFailed, privacyEpoch, verify, invalidate, login, logout, request }
+  return {
+    account,
+    status,
+    logoutFailed,
+    privacyEpoch,
+    verify,
+    invalidate,
+    prepareLogin,
+    login,
+    logout,
+    request,
+  }
 })

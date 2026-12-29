@@ -31,8 +31,9 @@ export async function api<T>(
       // Invalidate even on failure: a rejected login can also clear the cookie.
       localStorage.setItem(sessionVersionKey, version)
     }
+    let response: Response | undefined
     try {
-      const response = await fetch(`/api${path}`, {
+      response = await fetch(`/api${path}`, {
         ...options,
         credentials: 'same-origin',
         cache: 'no-store',
@@ -50,7 +51,7 @@ export async function api<T>(
       return { value, version }
     } catch (error) {
       if (error instanceof ApiError) throw error
-      throw new ApiError(0, version, { cause: error })
+      throw new ApiError(response?.status ?? 0, version, { cause: error })
     }
   }
 

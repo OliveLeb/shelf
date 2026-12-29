@@ -11,11 +11,6 @@ function logout() {
   if (transfers.active) confirmLogout.value = true
   else void session.logout()
 }
-
-function leave() {
-  confirmLogout.value = false
-  void session.logout()
-}
 </script>
 
 <template>
@@ -23,7 +18,9 @@ function leave() {
     <div
       class="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-5 py-5 sm:px-8"
     >
-      <RouterLink to="/" class="text-2xl font-semibold tracking-tight text-primary"
+      <RouterLink
+        to="/"
+        class="rounded text-2xl font-semibold tracking-tight text-primary focus-visible:outline-2"
         >Shelf</RouterLink
       >
       <div class="flex min-w-0 items-center gap-3 sm:gap-6">
@@ -40,6 +37,23 @@ function leave() {
           >Se déconnecter</UButton
         >
       </div>
+      <nav
+        v-if="session.account?.isAdmin"
+        aria-label="Espaces et administration"
+        class="flex w-full flex-wrap gap-2 border-t border-default pt-4"
+      >
+        <UButton to="/" color="neutral" variant="ghost" active-class="bg-elevated" exact
+          >Espace personnel</UButton
+        >
+        <UButton
+          to="/administration/invitations"
+          color="neutral"
+          variant="ghost"
+          active-class="bg-elevated"
+          icon="i-lucide-shield"
+          >Administration</UButton
+        >
+      </nav>
     </div>
     <UModal
       v-model:open="confirmLogout"
@@ -51,7 +65,7 @@ function leave() {
           <UButton color="neutral" variant="outline" @click="confirmLogout = false"
             >Continuer les envois</UButton
           >
-          <UButton color="error" @click="leave">Interrompre et se déconnecter</UButton>
+          <UButton color="error" @click="session.logout">Interrompre et se déconnecter</UButton>
         </div>
       </template>
     </UModal>

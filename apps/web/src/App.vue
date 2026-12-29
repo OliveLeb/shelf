@@ -3,7 +3,7 @@ import { fr } from '@nuxt/ui/locale'
 import { onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { sessionVersionKey } from './api'
-import SessionHeader from './components/SessionHeader.vue'
+import AppHeader from './components/AppHeader.vue'
 import TransferPanel from './components/TransferPanel.vue'
 import { sessionRedirect } from './router'
 import { useSession } from './stores/session'
@@ -17,7 +17,7 @@ const route = useRoute()
 watch(
   () => session.status,
   (status) => {
-    const redirect = sessionRedirect(router, route, status)
+    const redirect = sessionRedirect(router, route, status, session.account?.isAdmin)
     if (redirect) void router.replace(redirect)
   },
 )
@@ -55,13 +55,13 @@ onUnmounted(() => {
 <template>
   <UApp :locale="fr">
     <main
-      v-if="session.status === 'checking'"
+      v-if="session.status === 'checking' && route.name !== 'accept-invitation'"
       class="flex min-h-dvh items-center justify-center p-6"
     >
       <p role="status" class="text-sm text-muted">Vérification de votre session…</p>
     </main>
     <main
-      v-else-if="session.status === 'error'"
+      v-else-if="session.status === 'error' && route.name !== 'accept-invitation'"
       class="flex min-h-dvh flex-col items-center justify-center gap-5 p-6 text-center"
     >
       <p role="alert">
@@ -75,11 +75,24 @@ onUnmounted(() => {
         >Réessayer</UButton
       >
     </main>
-    <div v-else-if="session.status === 'authenticated'" class="flex min-h-dvh flex-col bg-muted/20">
-      <SessionHeader />
-      <RouterView :key="`${session.account?.id}:${route.path}`" class="flex-1" />
-      <TransferPanel />
+    <RouterView
+      v-if="
+        !route.meta.protected &&
+        (route.name === 'accept-invitation' || session.status === 'anonymous')
+      "
+    />
+    <div
+      v-if="route.meta.protected && session.account"
+      v-show="session.status === 'authenticated'"
+      class="flex min-h-dvh flex-col bg-muted/20"
+    >
+      <AppHeader v-if="session.status === 'authenticated'" />
+      <RouterView
+        v-if="route.meta.admin ? session.account.isAdmin : session.status === 'authenticated'"
+        :key="`${session.privacyEpoch}:${route.path}`"
+        class="flex-1"
+      />
+      <TransferPanel v-if="session.status === 'authenticated'" />
     </div>
-    <RouterView v-else-if="!route.meta.protected" />
   </UApp>
 </template>
