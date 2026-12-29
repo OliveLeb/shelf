@@ -26,12 +26,30 @@ export interface Transfer {
     | 'completed'
     | 'skipped'
     | 'error'
+    | 'stopped'
+    | 'unknown'
   loaded: number
   error: string | null
+  canRetry: boolean
 }
 
 export function isActive(item: Transfer) {
-  return item.status !== 'completed' && item.status !== 'error' && item.status !== 'skipped'
+  return (
+    item.status !== 'completed' &&
+    item.status !== 'error' &&
+    item.status !== 'skipped' &&
+    item.status !== 'stopped' &&
+    item.status !== 'unknown'
+  )
+}
+
+export function isStoppable(item: Transfer) {
+  return (
+    item.status === 'queued' ||
+    item.status === 'declaring' ||
+    item.status === 'uploading' ||
+    item.status === 'finalizing'
+  )
 }
 
 export const useTransfers = defineStore('transfers', () => {
@@ -39,7 +57,16 @@ export const useTransfers = defineStore('transfers', () => {
   const items = ref<Transfer[]>([])
   const publication = shallowRef<UploadDestination | null>(null)
   // Files stay in memory after an error, never in serialized state or browser storage.
-  const work = new Map<string, { file: File; controller: AbortController }>()
+  const work = new Map<
+    string,
+    {
+      file: File
+      controller: AbortController
+      uploadId?: string
+      uncertain?: boolean
+      policy?: Exclude<ConflictChoice, 'skip'>
+    }
+  >()
   const policies = new Map<string, ConflictChoice>()
   const conflictQueue = shallowRef<string[]>([])
   const active = computed(() => items.value.some(isActive))
@@ -80,17 +107,21 @@ export const useTransfers = defineStore('transfers', () => {
         status: 'queued',
         loaded: 0,
         error: null,
+        canRetry: false,
       })
       return items.value[items.value.length - 1]!
     })
     // One file at a time per batch; different batches remain independent.
-    for (const item of batch) await run(item)
+    for (const item of batch) {
+      if (item.status === 'queued') await run(item)
+    }
   }
 
   async function applyChoice(item: Transfer, choice: ConflictChoice): Promise<void> {
     if (choice === 'skip') {
       item.status = 'skipped'
       item.error = null
+      item.canRetry = false
       work.delete(item.id)
     } else await run(item, choice)
   }
@@ -113,36 +144,47 @@ export const useTransfers = defineStore('transfers', () => {
       for (const conflict of matching) conflict.status = 'queued'
     }
     void (async () => {
-      for (const conflict of matching) await applyChoice(conflict, choice)
+      for (const conflict of matching) {
+        if (choice === 'skip' || conflict.status === 'queued') await applyChoice(conflict, choice)
+      }
     })()
   }
 
   async function run(item: Transfer, policy?: Exclude<ConflictChoice, 'skip'>): Promise<void> {
     const pending = work.get(item.id)
     if (!pending) return
+    if (policy) pending.policy = policy
+    const effectivePolicy = pending.policy
     const {
       file,
       controller: { signal },
     } = pending
-    item.status = 'declaring'
+    item.status = pending.uploadId ? 'uploading' : 'declaring'
+    item.canRetry = false
     item.error = null
     item.loaded = 0
     try {
-      const ticket = await session.request<UploadTicket>('/uploads', {
-        method: 'POST',
-        signal,
-        body: JSON.stringify({
-          name: file.name,
-          size: file.size,
-          contentType: file.type || 'application/octet-stream',
-          parentId: item.destination.parentId,
-          onConflict: policy,
-        }),
-      })
+      const resume = () => session.request<UploadTicket>(`/uploads/${pending.uploadId}`, { signal })
+      const ticket = pending.uploadId
+        ? await resume()
+        : await session.request<UploadTicket>('/uploads', {
+            method: 'POST',
+            signal,
+            body: JSON.stringify({
+              name: file.name,
+              size: file.size,
+              contentType: file.type || 'application/octet-stream',
+              parentId: item.destination.parentId,
+              onConflict: effectivePolicy,
+            }),
+          })
       signal.throwIfAborted()
+      pending.uploadId = ticket.id
+      pending.uncertain = false
       item.status = 'uploading'
       await uploadFile(file, ticket, {
         signal,
+        resume,
         onProgress: (loaded) => {
           if (!signal.aborted) item.loaded = loaded
         },
@@ -165,11 +207,14 @@ export const useTransfers = defineStore('transfers', () => {
         error instanceof ApiError &&
         error.status === 409 &&
         error.code === 'name_conflict' &&
-        !policy
+        !effectivePolicy
       ) {
         // A failed confirmation did not publish this file. The policy belongs to
         // a new declaration; never replay the already confirmed batch entries.
+        pending.uploadId = undefined
+        pending.uncertain = false
         item.status = 'conflict'
+        item.canRetry = false
         const following = policies.get(item.batchId)
         if (following) await applyChoice(item, following)
         else if (!conflictQueue.value.includes(item.id))
@@ -177,21 +222,65 @@ export const useTransfers = defineStore('transfers', () => {
         return
       }
       const finalizing = item.status === 'finalizing'
-      item.status = 'error'
-      item.error =
-        error instanceof ApiError
+      const refused = error instanceof ApiError && (error.status === 403 || error.status === 404)
+      const uncertain =
+        pending.uncertain ||
+        (finalizing && error instanceof ApiError && (error.status === 0 || error.status >= 500))
+      pending.uncertain = uncertain
+      item.status = uncertain ? 'unknown' : 'error'
+      item.canRetry = !refused
+      item.error = uncertain
+        ? refused
+          ? 'Publication non confirmée : la reprise n’est plus disponible ou autorisée côté serveur. Vérifiez la destination avant un nouvel envoi.'
+          : 'Publication non confirmée : la réponse serveur manque. Réessayer vérifiera la reprise ; si elle n’est plus disponible, vérifiez la destination. Aucun nouvel envoi automatique.'
+        : error instanceof ApiError
           ? error.code === 'name_conflict'
             ? 'Le serveur refuse ce conflit : un dossier de même nom ne peut pas être remplacé. Aucun remplacement n’a eu lieu.'
-            : error.status === 403 || error.status === 404
-              ? 'La destination n’est plus accessible en écriture.'
-              : finalizing
-                ? 'La confirmation a échoué ou sa réponse a été perdue. Publication non confirmée ; vérifiez la destination avant un nouvel envoi.'
-                : 'Impossible de déclarer l’envoi. Vérifiez votre connexion puis choisissez à nouveau le fichier.'
+            : error.code === 'upload_not_found'
+              ? 'Ce transfert n’est plus disponible côté serveur. Relancez l’envoi depuis la destination.'
+              : error.status === 403 || error.status === 404
+                ? 'La destination n’est plus accessible en écriture.'
+                : finalizing
+                  ? 'La confirmation a échoué ou sa réponse a été perdue. Publication non confirmée ; vérifiez la destination avant un nouvel envoi.'
+                  : 'Impossible de préparer ou reprendre l’envoi. Vérifiez votre connexion puis réessayez.'
           : error instanceof Error
             ? error.message
             : 'L’envoi a échoué.'
+      if (refused) work.delete(item.id)
     }
   }
 
-  return { items, active, currentConflict, publication, startBatch, resolveConflict, clear }
+  function stop(id: string) {
+    const item = items.value.find((entry) => entry.id === id)
+    const pending = work.get(id)
+    if (!item || !pending || !isStoppable(item)) return
+    const uncertain = item.status === 'finalizing' || pending.uncertain
+    pending.uncertain = uncertain
+    pending.controller.abort()
+    item.status = uncertain ? 'unknown' : 'stopped'
+    item.canRetry = true
+    item.error = uncertain
+      ? 'Finalisation interrompue côté navigateur. Le fichier peut déjà être publié ; aucune annulation serveur n’est confirmée.'
+      : null
+  }
+
+  async function retry(id: string) {
+    const item = items.value.find((entry) => entry.id === id)
+    const pending = work.get(id)
+    if (session.status !== 'authenticated' || !item?.canRetry || !pending) return
+    pending.controller = new AbortController()
+    await run(item)
+  }
+
+  return {
+    items,
+    active,
+    currentConflict,
+    publication,
+    startBatch,
+    resolveConflict,
+    clear,
+    stop,
+    retry,
+  }
 })
