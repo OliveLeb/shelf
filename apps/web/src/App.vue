@@ -99,7 +99,7 @@ onUnmounted(() => {
         v-if="
           route.meta.admin
             ? session.account.isAdmin
-            : route.name === 'account' || session.status !== 'error'
+            : route.name !== 'trash' || session.status !== 'error'
         "
         :key="`${session.privacyEpoch}:${route.path}`"
         class="flex-1"

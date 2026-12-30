@@ -180,6 +180,47 @@ it('refreshes devices on focus and ignores a stale list arriving after verificat
   expect(page.text()).not.toContain('Ancien appareil')
 })
 
+it('restores a hidden folder draft only when the same session is verified', async () => {
+  let offline = false
+  let account = alice
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (offline) throw new TypeError('offline')
+    if (path === '/api/account') return Response.json(account)
+    return browse()
+  })
+  const { page } = await open()
+  await page
+    .findAll('button')
+    .find((button) => button.text() === 'Nouveau dossier')!
+    .trigger('click')
+  await flushPromises()
+  const field = () => document.querySelector<HTMLInputElement>('#element-name')
+  const input = field()!
+  input.value = 'Brouillon privé'
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+
+  async function reconnect() {
+    offline = true
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+    expect(field()).toBeNull()
+    expect(page.get('[role="alert"]').text()).toContain('Impossible de vérifier')
+    offline = false
+    await page
+      .findAll('button')
+      .find((button) => button.text() === 'Réessayer')!
+      .trigger('click')
+    await flushPromises()
+  }
+
+  await reconnect()
+  expect(field()?.value).toBe('Brouillon privé')
+  account = { ...alice, id: 'bob', username: 'Bob' }
+  await reconnect()
+  expect(page.text()).toContain('Bob')
+  expect(field()).toBeNull()
+})
+
 it('blocks revocation during a password change and keeps offline input until explicit retry', async () => {
   const retry = pendingResponse()
   let writes = 0
