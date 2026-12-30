@@ -55,6 +55,27 @@ async function open(path = '/', history = createMemoryHistory()) {
   return { page, router }
 }
 
+it('keeps the account open and clears both secrets when the current password is refused', async () => {
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path === '/api/account') return Response.json(alice)
+    if (path === '/api/account/sessions') return Response.json([])
+    if (path === '/api/account/password')
+      return Response.json({ error: 'incorrect_password' }, { status: 400 })
+    throw new Error(`Unexpected request: ${path}`)
+  })
+  const { page } = await open('/compte')
+  const current = page.get<HTMLInputElement>('input[autocomplete="current-password"]')
+  const next = page.get<HTMLInputElement>('input[autocomplete="new-password"]')
+  await current.setValue('wrong-password')
+  await next.setValue('replacement-password')
+  await page.get('form').trigger('submit')
+  await flushPromises()
+  expect(page.get('[role="alert"]').text()).toContain('mot de passe actuel est incorrect')
+  expect(page.text()).toContain(alice.email)
+  expect(current.element.value).toBe('')
+  expect(next.element.value).toBe('')
+})
+
 it('verifies the server session at startup and removes private content when a refreshed session is rejected', async () => {
   let revoked = false
   vi.stubGlobal(
