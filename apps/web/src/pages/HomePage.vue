@@ -229,7 +229,9 @@ watch(
         réordonnancement manuel n’est pas proposé.
       </p>
       <p v-if="!folderId" class="mt-3 text-xs leading-relaxed text-muted">
-        Cet espace vous appartient. Même les administrateurs n’ont pas accès à vos fichiers privés.
+        Cet espace vous appartient. Le rôle d’administrateur ne donne pas accès à vos fichiers
+        privés. Un administrateur peut toutefois réinitialiser votre mot de passe et se connecter à
+        votre compte.
       </p>
     </main>
     <ElementNameDialog
