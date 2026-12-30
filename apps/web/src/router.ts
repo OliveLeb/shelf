@@ -7,6 +7,7 @@ import {
   type RouterHistory,
 } from 'vue-router'
 import HomePage from './pages/HomePage.vue'
+import AccountPage from './pages/AccountPage.vue'
 import LoginPage from './pages/LoginPage.vue'
 import AcceptInvitationPage from './pages/AcceptInvitationPage.vue'
 import InvitationsPage from './pages/InvitationsPage.vue'
@@ -22,6 +23,7 @@ export function destination(router: Router, value: unknown, isAdmin = false) {
     return '/'
   const route = router.resolve(value)
   return route.name === 'personal' ||
+    route.name === 'account' ||
     route.name === 'folder' ||
     (route.name === 'invitations' && isAdmin)
     ? route.fullPath
@@ -46,6 +48,7 @@ export function makeRouter(pinia: Pinia, history: RouterHistory = createWebHisto
     history,
     routes: [
       { path: '/', name: 'personal', component: HomePage, meta: { protected: true } },
+      { path: '/compte', name: 'account', component: AccountPage, meta: { protected: true } },
       {
         path: '/dossiers/:folderId',
         name: 'folder',
