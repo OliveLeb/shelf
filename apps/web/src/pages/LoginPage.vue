@@ -15,7 +15,7 @@ async function submit() {
   pending.value = true
   error.value = ''
   try {
-    await session.login(identifier.value, password.value)
+    await session.credentials.login(identifier.value, password.value)
   } catch (cause) {
     error.value =
       cause instanceof ApiError && cause.status === 401

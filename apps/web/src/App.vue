@@ -99,7 +99,11 @@ onUnmounted(() => {
     >
       <AppHeader v-if="session.status === 'authenticated'" />
       <RouterView
-        v-if="route.meta.admin ? session.account.isAdmin : session.status !== 'error'"
+        v-if="
+          route.meta.admin
+            ? session.account.isAdmin
+            : route.name === 'account' || session.status !== 'error'
+        "
         :key="`${session.privacyEpoch}:${route.path}`"
         class="flex-1"
       />

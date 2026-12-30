@@ -8,7 +8,7 @@ const emit = defineEmits<{ changed: [] }>()
 const session = useSession()
 const currentPassword = shallowRef('')
 const password = shallowRef('')
-const pending = shallowRef(false)
+const pending = defineModel<boolean>('pending', { required: true })
 const error = shallowRef('')
 const changed = shallowRef(false)
 
@@ -21,14 +21,13 @@ async function submit() {
   if (pending.value || props.disabled) return
   pending.value = true
   resetFeedback()
+  let offline = false
   try {
-    await session.request<void>('/account/password', {
-      method: 'PATCH',
-      body: JSON.stringify({ currentPassword: currentPassword.value, password: password.value }),
-    })
+    await session.credentials.changePassword(currentPassword.value, password.value)
     changed.value = true
     emit('changed')
   } catch (cause) {
+    offline = cause instanceof ApiError && cause.status === 0
     const code = cause instanceof ApiError ? cause.code : undefined
     error.value =
       code === 'incorrect_password'
@@ -37,7 +36,7 @@ async function submit() {
           ? 'Le nouveau mot de passe doit contenir entre 12 et 1 024 caractères.'
           : 'Changement non confirmé. Vérifiez votre connexion avant de réessayer.'
   } finally {
-    currentPassword.value = password.value = ''
+    if (!offline) currentPassword.value = password.value = ''
     pending.value = false
   }
 }

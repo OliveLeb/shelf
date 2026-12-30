@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, shallowRef } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import { ApiError } from '../api'
 import LogoutButton from '../components/LogoutButton.vue'
 import PasswordForm from '../components/PasswordForm.vue'
@@ -18,6 +18,8 @@ const session = useSession()
 const devices = shallowRef<DeviceSession[]>([])
 const loading = shallowRef(false)
 const revoking = shallowRef('')
+const changingPassword = shallowRef(false)
+const busy = computed(() => changingPassword.value || !!revoking.value)
 const error = shallowRef('')
 const message = shallowRef('')
 const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'medium' })
@@ -25,9 +27,9 @@ let revision = 0
 
 async function load() {
   const current = ++revision
-  loading.value = true
-  error.value = message.value = ''
   devices.value = []
+  if (session.status !== 'authenticated' || revoking.value) return
+  loading.value = true
   try {
     const result = await session.request<DeviceSession[]>('/account/sessions')
     if (current === revision) devices.value = result
@@ -40,7 +42,8 @@ async function load() {
 }
 
 async function revoke(device: DeviceSession) {
-  if (revoking.value) return
+  if (busy.value) return
+  const current = revision
   revoking.value = device.id
   error.value = message.value = ''
   try {
@@ -54,10 +57,17 @@ async function revoke(device: DeviceSession) {
         : 'Révocation non confirmée. Actualisez la liste pour vérifier.'
   } finally {
     revoking.value = ''
+    // A focus check invalidated the list while this write was in flight.
+    if (current !== revision) await load()
   }
 }
 
-onMounted(load)
+function refresh() {
+  error.value = message.value = ''
+  return load()
+}
+
+watch(() => session.status, refresh, { immediate: true })
 </script>
 
 <template>
@@ -70,7 +80,7 @@ onMounted(load)
       </p>
     </div>
     <div class="grid items-start gap-8 lg:grid-cols-[2fr_3fr]">
-      <PasswordForm :disabled="!!revoking" @changed="load" />
+      <PasswordForm v-model:pending="changingPassword" :disabled="!!revoking" @changed="refresh" />
       <section aria-labelledby="sessions-title" class="min-w-0 space-y-4" :aria-busy="loading">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <h2 id="sessions-title" class="font-semibold">Sessions actives</h2>
@@ -78,8 +88,8 @@ onMounted(load)
             color="neutral"
             variant="outline"
             icon="i-lucide-refresh-cw"
-            :disabled="loading || !!revoking"
-            @click="load"
+            :disabled="loading || busy"
+            @click="refresh"
             >Actualiser</UButton
           >
         </div>
@@ -106,7 +116,7 @@ onMounted(load)
                 <p>Expiration : {{ date.format(new Date(device.expiresAt)) }}</p>
               </div>
             </div>
-            <LogoutButton v-if="device.isCurrent" :disabled="!!revoking"
+            <LogoutButton v-if="device.isCurrent" :disabled="busy"
               >Déconnecter cet appareil</LogoutButton
             >
             <UButton
@@ -115,7 +125,7 @@ onMounted(load)
               variant="outline"
               size="sm"
               :loading="revoking === device.id"
-              :disabled="!!revoking"
+              :disabled="busy"
               @click="revoke(device)"
               >Révoquer<span class="sr-only">
                 la session de {{ device.deviceName }} du
