@@ -2521,12 +2521,20 @@
           "Storage"
         ],
         "summary": "Permanently purge a trashed element",
-        "description": "Cookie and Authorization together are rejected (401); no credential fallback. Rejected cookies are cleared on 401. Cookies renew only after successful authenticated activity. Web requests (cookie present, and always web login) require exact configured Origin and X-Shelf-CSRF: 1, otherwise 403. No permissive API CORS.",
+        "description": "Pass the deletionId from the confirmed trash listing to reject a later deletion of the same element (409 trash_changed). Omitting it purges the current entry unconditionally.\n\nCookie and Authorization together are rejected (401); no credential fallback. Rejected cookies are cleared on 401. Cookies renew only after successful authenticated activity. Web requests (cookie present, and always web login) require exact configured Origin and X-Shelf-CSRF: 1, otherwise 403. No permissive API CORS.",
         "parameters": [
           {
             "name": "id",
             "in": "path",
             "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "deletionId",
+            "in": "query",
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -2553,6 +2561,9 @@
         "responses": {
           "204": {
             "description": "No Content"
+          },
+          "409": {
+            "description": "Conflict"
           },
           "401": {
             "description": "Invalid/expired/revoked session or credentials, or mixed cookie and Authorization. Rejected web cookies are deleted."
@@ -3439,7 +3450,8 @@
           "originalParentId",
           "originalPath",
           "deletedAt",
-          "deletedBy"
+          "deletedBy",
+          "deletionId"
         ],
         "type": "object",
         "properties": {
@@ -3473,6 +3485,10 @@
                 "$ref": "#/components/schemas/AccountSummary"
               }
             ]
+          },
+          "deletionId": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },

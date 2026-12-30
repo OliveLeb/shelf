@@ -88,7 +88,12 @@ public static class HttpEndpoints
         api.MapDelete("/elements/{id:guid}", async (Guid id, HttpContext h) => { await Db(h).Delete(Current(h), id); return Results.NoContent(); }).Produces(204).WithSummary("Move an element to its space trash");
         api.MapGet("/spaces/{space}/trash", async (string space, HttpContext h) => Results.Ok(await Db(h).Trash(Current(h), space))).Produces<List<TrashedElement>>().WithSummary("List a space trash");
         api.MapPost("/trash/{id:guid}/restore", async (Guid id, HttpContext h) => Results.Ok(await Db(h).Restore(Current(h), id))).Produces<Element>().WithSummary("Restore a trashed element");
-        api.MapDelete("/trash/{id:guid}", async (Guid id, HttpContext h) => { await Db(h).Purge(Current(h), id); return Results.NoContent(); }).Produces(204).WithSummary("Permanently purge a trashed element");
+        api.MapDelete("/trash/{id:guid}", async (Guid id, Guid? deletionId, HttpContext h) =>
+        {
+            await Db(h).Purge(Current(h), id, deletionId);
+            return TypedResults.NoContent();
+        }).Produces(204).Produces(409).WithSummary("Permanently purge a trashed element")
+            .WithDescription("Pass the deletionId from the confirmed trash listing to reject a later deletion of the same element (409 trash_changed). Omitting it purges the current entry unconditionally.");
         api.MapDelete("/spaces/{space}/trash", async (string space, HttpContext h) => { await Db(h).EmptyTrash(Current(h), space); return Results.NoContent(); }).Produces(204).WithSummary("Empty a space trash");
         api.MapGet("/spaces/{space}/browse", async (string space, string? folderId, string? sort, string? order, HttpContext h) =>
         {

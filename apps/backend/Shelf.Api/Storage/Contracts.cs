@@ -43,8 +43,8 @@ public sealed record ShareRequest(string? Level);
 public sealed record Share(Guid ElementId, AccountSummary Recipient, string Level);
 public sealed record SharedElement(Element Element, AccountSummary Owner, string Level);
 
-/// <summary>A deleted subtree. OriginalParentId and OriginalPath record its location at deletion.</summary>
-public sealed record TrashedElement(Guid Id, Element Element, Guid? OriginalParentId, string OriginalPath, DateTimeOffset DeletedAt, AccountSummary? DeletedBy);
+/// <summary>A deleted subtree. DeletionId identifies this deletion, even if the same element is later restored and deleted again.</summary>
+public sealed record TrashedElement(Guid Id, Element Element, Guid? OriginalParentId, string OriginalPath, DateTimeOffset DeletedAt, AccountSummary? DeletedBy, Guid DeletionId);
 
 /// <summary>Confirmed file bytes in the user's personal space and the common space, including trash. No quota is applied.</summary>
 public sealed record StorageUsage(long PersonalBytes, long CommonBytes);

@@ -58,6 +58,7 @@ async function open(path = '/', history = createMemoryHistory()) {
 it('reports the restored name and root fallback and disables a refused restoration still listed by the server', async () => {
   const entries = ['photos', 'expired'].map((id) => ({
     id,
+    deletionId: `first-${id}`,
     element: { ...folder, id, name: id },
     originalPath: '/Archives',
     deletedAt: folder.addedAt,
@@ -87,27 +88,38 @@ it('reports the restored name and root fallback and disables a refused restorati
       .findAll('button')
       .some((button) => button.text() === 'Restaurer' && !button.element.disabled),
   ).toBe(false)
+  entries[0]!.deletionId = 'second-deletion'
+  window.dispatchEvent(new Event('focus'))
+  await flushPromises()
+  await page.get('section li input').setValue(true)
+  expect(
+    page.findAll('button').find((button) => button.text() === 'Restaurer')!.element.disabled,
+  ).toBe(false)
 })
 
 it('uses the server date for expiry, confirms purges and retries only remaining entries', async () => {
   const entries = ['old', 'recent'].map((id, index) => ({
     id,
+    deletionId: `deletion-${id}`,
     element: { ...folder, id, name: id },
     originalPath: '/',
     deletedAt: `2026-01-01T12:00:0${index}Z`,
   }))
   const writes: string[] = []
+  const firstPurge = pendingResponse<void>()
   vi.stubGlobal('fetch', async (path: string, options: RequestInit) => {
     if (path === '/api/account') return Response.json(alice)
+    if (path.startsWith('/api/spaces/personal/browse?')) return browse()
     if (options.method === 'DELETE') {
       writes.push(path)
+      if (writes.length === 1) await firstPurge.promise
       if (writes.length === 2) return new Response(null, { status: 403 })
       entries.shift()
       return new Response(null, { status: 204 })
     }
     return Response.json(entries, { headers: { Date: 'Sat, 31 Jan 2026 12:00:00 GMT' } })
   })
-  const { page } = await open('/corbeille')
+  const { page, router } = await open('/corbeille')
   const click = async (label: string, scope = 'main') => {
     Array.from(document.querySelectorAll<HTMLButtonElement>(`${scope} button`))
       .find((button) => button.textContent?.trim() === label)!
@@ -123,12 +135,22 @@ it('uses the server date for expiry, confirms purges and retries only remaining 
   await click('Vider la corbeille')
   expect(writes).toEqual([])
   await click('Vider définitivement', '[role="dialog"]')
+  await router.push('/')
+  expect(router.currentRoute.value.path).toBe('/corbeille')
+  firstPurge.resolve()
+  await flushPromises()
   expect(page.get('[role="alert"]').text()).toContain('recent')
   await page.get('section li input').setValue(true)
   await click('Supprimer définitivement')
   await click('Supprimer définitivement', '[role="dialog"]')
-  expect(writes).toEqual(['/api/trash/old', '/api/trash/recent', '/api/trash/recent'])
+  expect(writes).toEqual([
+    '/api/trash/old?deletionId=deletion-old',
+    '/api/trash/recent?deletionId=deletion-recent',
+    '/api/trash/recent?deletionId=deletion-recent',
+  ])
   expect(page.text()).toContain('Votre corbeille est vide')
+  await router.push('/')
+  expect(router.currentRoute.value.path).toBe('/')
 })
 
 const device = {

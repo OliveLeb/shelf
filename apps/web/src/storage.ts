@@ -55,6 +55,8 @@ export function mutationFailure(cause: unknown) {
       'Ce nom est invalide. Utilisez 1 à 255 caractères, sans / ni \\ ni caractère de contrôle, et un nom différent de « . » et « .. ».',
     name_conflict:
       'Un élément de ce nom existe déjà dans ce dossier. Aucun élément n’a été remplacé ni renommé automatiquement.',
+    trash_changed:
+      'Cet élément a été remis à la corbeille depuis votre sélection. Il n’a pas été supprimé définitivement.',
     folder_cycle: folderCycleMessage,
   }
   const message = unknown

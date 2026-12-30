@@ -4,7 +4,13 @@ import TrashActions from '../components/TrashActions.vue'
 import { size, useSelection, useStorageList, type StorageElement } from '../storage'
 import { useSession } from '../stores/session'
 
-type Entry = { id: string; element: StorageElement; originalPath: string; deletedAt: string }
+type Entry = {
+  id: string
+  deletionId: string
+  element: StorageElement
+  originalPath: string
+  deletedAt: string
+}
 const session = useSession()
 const actions = useTemplateRef('actions')
 const deleted = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })
@@ -18,7 +24,7 @@ const refused = shallowRef<string[]>([])
 // Cleanup can lag behind the restore cutoff. Without a server Date, defer to the restore response.
 function unavailable(entry: Entry) {
   return (
-    refused.value.includes(entry.id) ||
+    refused.value.includes(entry.deletionId) ||
     serverTime.value - Date.parse(entry.deletedAt) >= 30 * 86_400_000
   )
 }
@@ -28,7 +34,7 @@ function run(action: 'restore' | 'purge', batch: Entry[]) {
   confirmation.value = null
   void actions.value?.run(
     action,
-    batch.map(({ id, element }) => ({ id, name: element.name })),
+    batch.map(({ id, deletionId, element }) => ({ id, deletionId, name: element.name })),
   )
 }
 watch(
