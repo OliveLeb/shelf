@@ -51,7 +51,15 @@ function logout() {
           variant="ghost"
           active-class="bg-elevated"
           icon="i-lucide-shield"
-          >Administration</UButton
+          >Administration · Invitations</UButton
+        >
+        <UButton
+          to="/administration/comptes"
+          color="neutral"
+          variant="ghost"
+          active-class="bg-elevated"
+          icon="i-lucide-users"
+          >Comptes</UButton
         >
       </nav>
     </div>

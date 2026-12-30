@@ -10,6 +10,7 @@ import HomePage from './pages/HomePage.vue'
 import LoginPage from './pages/LoginPage.vue'
 import AcceptInvitationPage from './pages/AcceptInvitationPage.vue'
 import InvitationsPage from './pages/InvitationsPage.vue'
+import AccountsPage from './pages/AccountsPage.vue'
 import { useSession } from './stores/session'
 
 export function destination(router: Router, value: unknown, isAdmin = false) {
@@ -21,9 +22,7 @@ export function destination(router: Router, value: unknown, isAdmin = false) {
   )
     return '/'
   const route = router.resolve(value)
-  return route.name === 'personal' ||
-    route.name === 'folder' ||
-    (route.name === 'invitations' && isAdmin)
+  return route.name === 'personal' || route.name === 'folder' || (route.meta.admin && isAdmin)
     ? route.fullPath
     : '/'
 }
@@ -54,6 +53,12 @@ export function makeRouter(pinia: Pinia, history: RouterHistory = createWebHisto
       },
       { path: '/connexion', name: 'login', component: LoginPage },
       { path: '/accept-invitation', name: 'accept-invitation', component: AcceptInvitationPage },
+      {
+        path: '/administration/comptes',
+        name: 'accounts',
+        component: AccountsPage,
+        meta: { protected: true, admin: true },
+      },
       {
         path: '/administration/invitations',
         name: 'invitations',

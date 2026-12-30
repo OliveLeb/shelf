@@ -1078,16 +1078,52 @@ it('preserves administrator input and an invitation created during same-session 
   expect(page.find('input[name="email"]').exists()).toBe(false)
 })
 
-it('does not render administration or call its API for an ordinary account even at a direct URL', async () => {
-  vi.stubGlobal('fetch', async (path: string) => {
-    if (path === '/api/account') return Response.json(alice)
-    if (path.startsWith('/api/spaces/personal/browse?')) return browse()
-    throw new Error(`Unexpected request: ${path}`)
+it('issues a reset only for the selected active account and discards the link on dismissal', async () => {
+  const link = 'https://shelf.example.test/reset-password#token=' + 'D'.repeat(64)
+  const writeText = vi.fn()
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  const fetch = vi.fn(async (path: string, options: RequestInit) => {
+    if (path === '/api/account') return Response.json({ ...alice, isAdmin: true })
+    if (path === '/api/admin/accounts')
+      return Response.json([{ ...alice, id: 'inactive', username: 'Bob', isActive: false }, alice])
+    if (path === '/api/admin/accounts/alice/password-reset' && options.method === 'POST')
+      return Response.json({ link })
+    throw new Error('Unexpected request')
   })
-  const { page, router } = await open('/administration/invitations')
-  expect(router.currentRoute.value.path).toBe('/')
-  expect(page.text()).not.toContain('Administration')
+  vi.stubGlobal('fetch', fetch)
+  const { page } = await open('/administration/comptes')
+  expect(page.text()).toContain(alice.email)
+  expect(page.findAll('li button')).toHaveLength(1)
+  await page.get('li button').trigger('click')
+  await flushPromises()
+  expect(fetch.mock.calls.at(-1)?.[1].headers).toMatchObject({ 'X-Shelf-CSRF': '1' })
+  expect(page.text()).toContain('plus récupérable')
+  await page
+    .findAll('button')
+    .find((b) => b.text() === 'Copier le lien')!
+    .trigger('click')
+  expect(writeText).toHaveBeenCalledWith(link)
+  await page
+    .findAll('button')
+    .find((b) => b.text() === 'Masquer le lien')!
+    .trigger('click')
+  expect(page.find('textarea').exists()).toBe(false)
+  expect(JSON.stringify(localStorage)).not.toContain(link)
 })
+
+it.each(['/administration/invitations', '/administration/comptes'])(
+  'does not render %s or call its API for an ordinary account even at a direct URL',
+  async (path) => {
+    vi.stubGlobal('fetch', async (path: string) => {
+      if (path === '/api/account') return Response.json(alice)
+      if (path.startsWith('/api/spaces/personal/browse?')) return browse()
+      throw new Error(`Unexpected request: ${path}`)
+    })
+    const { page, router } = await open(path)
+    expect(router.currentRoute.value.path).toBe('/')
+    expect(page.text()).not.toContain('Administration')
+  },
+)
 
 it('does not confirm an earlier copy on a new invitation', async () => {
   const copying = pendingResponse<void>()
