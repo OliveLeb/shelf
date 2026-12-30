@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, shallowRef } from 'vue'
 import { ApiError } from '../api'
+import SecretLink from '../components/SecretLink.vue'
 import { useSession, type Account } from '../stores/session'
 
 const session = useSession()
@@ -12,7 +13,6 @@ const selected = shallowRef<Account>()
 const pending = shallowRef(false)
 const link = shallowRef('')
 const error = shallowRef('')
-const copyMessage = shallowRef('')
 
 async function load() {
   loading.value = true
@@ -35,7 +35,7 @@ async function issue(account: Account) {
   if (pending.value) return
   selected.value = account
   pending.value = true
-  link.value = error.value = copyMessage.value = ''
+  link.value = error.value = ''
   try {
     const result = await session.request<{ link: string }>(
       `/admin/accounts/${account.id}/password-reset`,
@@ -52,17 +52,6 @@ async function issue(account: Account) {
         : 'Création non confirmée. Un nouveau lien remplacera le précédent.'
   } finally {
     pending.value = false
-  }
-}
-
-async function copy() {
-  const current = link.value
-  try {
-    await navigator.clipboard.writeText(current)
-    if (link.value === current) copyMessage.value = 'Lien copié.'
-  } catch {
-    if (link.value === current)
-      copyMessage.value = 'Copie impossible. Sélectionnez le lien et copiez-le manuellement.'
   }
 }
 
@@ -125,22 +114,13 @@ onUnmounted(() => controller.abort())
                 Transmettez ce lien uniquement à la personne concernée. Après cet affichage, il ne
                 sera plus récupérable.
               </p>
-              <UFormField label="Lien secret à transmettre" name="reset-link">
-                <UTextarea
-                  :model-value="link"
-                  name="reset-link"
-                  readonly
-                  :rows="3"
-                  class="w-full"
-                />
-              </UFormField>
-              <div class="flex flex-wrap gap-3">
-                <UButton icon="i-lucide-copy" @click="copy">Copier le lien</UButton>
-                <UButton color="neutral" variant="outline" @click="link = ''"
-                  >Masquer le lien</UButton
-                >
-              </div>
-              <p v-if="copyMessage" role="status" class="text-sm">{{ copyMessage }}</p>
+              <SecretLink
+                :link="link"
+                name="reset-link"
+                success-message="Lien copié."
+                failure-message="Copie impossible. Sélectionnez le lien et copiez-le manuellement."
+                @hide="link = ''"
+              />
             </section>
           </template>
         </li>
