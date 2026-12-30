@@ -14,6 +14,7 @@ export const useSession = defineStore('session', () => {
   const account = shallowRef<Account | null>(null)
   const status = shallowRef<'checking' | 'authenticated' | 'anonymous' | 'error'>('checking')
   const logoutFailed = shallowRef(false)
+  const sessionLost = shallowRef(false)
   const privacyEpoch = shallowRef(0)
   let generation = 0
   let version: string | null = null
@@ -29,10 +30,16 @@ export const useSession = defineStore('session', () => {
   }
 
   function accept(value: Account) {
+    sessionLost.value = false
     // Explicitly retain only public account fields, never a session secret.
     const { id, username, email, isAdmin, isActive } = value
     account.value = { id, username, email, isAdmin, isActive }
     status.value = 'authenticated'
+  }
+
+  function rejectSession() {
+    sessionLost.value = account.value !== null
+    clear('anonymous')
   }
 
   function verify() {
@@ -50,8 +57,8 @@ export const useSession = defineStore('session', () => {
         }
       } catch (error) {
         if (current === generation) {
-          const rejected = error instanceof ApiError && error.status === 401
-          clear(rejected ? 'anonymous' : 'error', !rejected)
+          if (error instanceof ApiError && error.status === 401) rejectSession()
+          else clear('error', true)
         }
       } finally {
         verification = undefined
@@ -70,6 +77,7 @@ export const useSession = defineStore('session', () => {
   function prepareLogin() {
     // A failed account switch must not redirect the login page to the old account.
     clear('anonymous')
+    sessionLost.value = false
     logoutFailed.value = false
   }
 
@@ -139,7 +147,7 @@ export const useSession = defineStore('session', () => {
     } catch (error) {
       if (current === privacyEpoch.value) {
         if (error instanceof SessionChangedError) await invalidate()
-        else if (error instanceof ApiError && error.status === 401) clear('anonymous')
+        else if (error instanceof ApiError && error.status === 401) rejectSession()
       }
       throw error
     }
@@ -149,6 +157,7 @@ export const useSession = defineStore('session', () => {
     account,
     status,
     logoutFailed,
+    sessionLost,
     privacyEpoch,
     verify,
     invalidate,
