@@ -36,7 +36,11 @@ async function submit() {
     <UCard class="w-full max-w-md">
       <div class="mb-8">
         <h1 class="text-2xl font-semibold tracking-tight">Connexion</h1>
-        <p class="mt-2 text-sm text-muted">Retrouvez votre espace personnel.</p>
+        <p v-if="session.sessionLost" role="alert" class="mt-2 text-sm text-default">
+          Votre session n’est plus valide. Reconnectez-vous pour continuer. Les opérations
+          interrompues ne seront pas relancées automatiquement.
+        </p>
+        <p v-else class="mt-2 text-sm text-muted">Retrouvez votre espace personnel.</p>
       </div>
       <form class="space-y-5" :aria-busy="pending" @submit.prevent="submit">
         <UFormField label="Nom d’utilisateur ou email" name="identifier" required>
