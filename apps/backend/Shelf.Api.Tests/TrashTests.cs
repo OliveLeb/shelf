@@ -85,6 +85,31 @@ public sealed class TrashTests : TestInstance
     }
 
     [Fact]
+    public async Task Stale_purge_confirmation_cannot_destroy_new_content_after_a_second_deletion()
+    {
+        var (_, owner) = await User();
+        using var device = await SignIn("member");
+        var file = Id(await Upload(owner, "photo.jpg"));
+        await Delete(owner, file);
+        var first = Assert.Single(await Trash(owner)).GetProperty("deletionId").GetGuid();
+
+        await Json(await Restore(device, file));
+        byte[] replacement = "new content"u8.ToArray();
+        var pending = await Declare(device, "photo.jpg", replacement.Length, onConflict: "replace");
+        Assert.Equal(HttpStatusCode.OK, (await Put(pending, replacement)).StatusCode);
+        Assert.Equal(file, Id(await Json(await Confirm(device, pending))));
+        await Delete(device, file);
+
+        Assert.Equal(HttpStatusCode.Conflict, (await owner.DeleteAsync($"/trash/{file}?deletionId={first}")).StatusCode);
+        var entries = await Trash(owner);
+        var snapshot = Assert.Single(entries, entry => Id(entry) != file);
+        Assert.Equal(HttpStatusCode.NoContent, (await owner.DeleteAsync($"/trash/{Id(snapshot)}?deletionId={snapshot.GetProperty("deletionId").GetGuid()}")).StatusCode);
+        await Json(await Restore(owner, file));
+        var link = await Json(await owner.GetAsync($"/files/{file}/download"));
+        Assert.Equal(replacement, await Transfer.GetByteArrayAsync(link.GetProperty("url").GetString()));
+    }
+
+    [Fact]
     public async Task Permanent_purge_removes_metadata_even_when_S3_denies_deletion_then_retries_without_losing_the_objects()
     {
         var (_, owner) = await User();

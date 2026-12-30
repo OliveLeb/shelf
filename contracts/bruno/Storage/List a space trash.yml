@@ -59,7 +59,8 @@ examples:
               "originalParentId": "",
               "originalPath": "",
               "deletedAt": "",
-              "deletedBy": ""
+              "deletedBy": "",
+              "deletionId": ""
             }
           ]
   - name: 401 Response

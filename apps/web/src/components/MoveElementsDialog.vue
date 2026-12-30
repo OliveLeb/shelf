@@ -3,7 +3,8 @@ import { computed, onUnmounted, shallowRef } from 'vue'
 import {
   folderCycleMessage,
   mutationFailure,
-  useFolderBrowse,
+  useStorageList,
+  type FolderContent,
   type ElementEntry,
   type StorageElement,
 } from '../storage'
@@ -22,7 +23,7 @@ const requestPath = computed(() =>
     ? `/spaces/personal/browse?folderId=${encodeURIComponent(destination.value)}`
     : '/spaces/personal/browse',
 )
-const { content, loading, error, load } = useFolderBrowse(
+const { content, loading, error, load } = useStorageList<FolderContent>(
   requestPath,
   () =>
     'Impossible d’ouvrir cette destination. Elle est introuvable, inaccessible ou la connexion est interrompue.',

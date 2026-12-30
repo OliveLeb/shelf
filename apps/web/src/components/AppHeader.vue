@@ -37,6 +37,14 @@ const transfers = useTransfers()
           >Espace personnel</UButton
         >
         <UButton
+          to="/corbeille"
+          color="neutral"
+          variant="ghost"
+          active-class="bg-elevated"
+          icon="i-lucide-trash-2"
+          >Corbeille</UButton
+        >
+        <UButton
           to="/compte"
           color="neutral"
           variant="ghost"

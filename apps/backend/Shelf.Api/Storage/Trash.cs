@@ -58,11 +58,11 @@ public sealed partial class StorageTransaction
         var spaceId = await Destination(account, null, space);
         return await Query($"""
             SELECT {ElementColumns},
-                t.original_parent_id, t.original_path, t.deleted_at, d.id, d.username
+                t.original_parent_id, t.original_path, t.deleted_at, d.id, d.username, t.deletion_id
             FROM trash_entries t JOIN elements e ON e.id=t.id LEFT JOIN accounts a ON a.id=e.added_by
             LEFT JOIN accounts d ON d.id=t.deleted_by WHERE t.space_id=$1 ORDER BY t.deleted_at, t.id
             """, r => new TrashedElement(r.GetGuid(0), ReadElement(r), r.IsDBNull(10) ? null : r.GetGuid(10),
-                r.GetString(11), r.GetFieldValue<DateTimeOffset>(12), r.IsDBNull(13) ? null : new AccountSummary(r.GetGuid(13), r.GetString(14))), spaceId);
+                r.GetString(11), r.GetFieldValue<DateTimeOffset>(12), r.IsDBNull(13) ? null : new AccountSummary(r.GetGuid(13), r.GetString(14)), r.GetGuid(15)), spaceId);
     }
 
     private async Task<(Guid Space, Guid? Parent)> TrashAccess(Account account, Guid id)
@@ -96,12 +96,13 @@ public sealed partial class StorageTransaction
         }
     }
 
-    public async Task Purge(Account account, Guid id)
+    public async Task Purge(Account account, Guid id, Guid? deletionId)
     {
         await LockSpaces(account, moving: true, elementId: id);
         await TrashAccess(account, id);
         // Cascades remove the entire snapshot; database triggers enqueue every object in this transaction.
-        await Run("DELETE FROM trash_entries WHERE id=$1", id);
+        if (await Scalar("DELETE FROM trash_entries WHERE id=$1 AND ($2::uuid IS NULL OR deletion_id=$2) RETURNING id", id, deletionId) is null)
+            throw new StorageError(409, "trash_changed");
     }
 
     public async Task EmptyTrash(Account account, string space)

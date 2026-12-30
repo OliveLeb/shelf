@@ -53,6 +53,34 @@ async function open(path = '/') {
   return { page, router }
 }
 
+it('undoes only confirmed deletions and keeps both refusals visible', async () => {
+  const writes: string[] = []
+  vi.stubGlobal('fetch', async (path: string, options: RequestInit) => {
+    if (path.includes('/browse'))
+      return Response.json(browse(writes.length ? [file] : [folder, file]))
+    writes.push(`${options.method} ${path}`)
+    if (path === '/api/elements/folder-1') return new Response(null, { status: 204 })
+    return new Response(null, { status: options.method === 'POST' ? 404 : 403 })
+  })
+  const { page } = await open()
+  const button = (label: string) => page.findAll('button').find((item) => item.text() === label)!
+  await page.get('thead input').setValue(true)
+  await button('Mettre à la corbeille').trigger('click')
+  await flushPromises()
+  expect(page.get('[role="alert"]').text()).toContain('Lettre.txt')
+  await button('Annuler').trigger('click')
+  await flushPromises()
+  expect(writes).toEqual([
+    'DELETE /api/elements/folder-1',
+    'DELETE /api/elements/file-1',
+    'POST /api/trash/folder-1/restore',
+  ])
+  expect(page.text()).toContain('Accès refusé')
+  expect(page.text()).toContain('Restauration impossible')
+  expect(page.text()).not.toContain('Restauré')
+  expect(button('Annuler')).toBeUndefined()
+})
+
 it('retries a failed root listing and displays the real elements', async () => {
   vi.stubGlobal(
     'fetch',
