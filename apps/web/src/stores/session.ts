@@ -96,6 +96,13 @@ export const useSession = defineStore('session', () => {
     accept(result.value)
   }
 
+  function changePassword(currentPassword: string, password: string) {
+    return request<void>('/account/password', {
+      method: 'PATCH',
+      body: JSON.stringify({ currentPassword, password }),
+    })
+  }
+
   async function logout() {
     clear('checking')
     try {
@@ -146,7 +153,9 @@ export const useSession = defineStore('session', () => {
     verify,
     invalidate,
     prepareLogin,
-    login,
+    // Pinia instruments top-level actions and publishes their arguments to DevTools.
+    // Keep credentials out of that timeline, including the serialized request body.
+    credentials: { login, changePassword },
     logout,
     request,
   }

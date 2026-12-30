@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vite-plus/test'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import { useSession } from '../stores/session'
 import LoginPage from './LoginPage.vue'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -16,7 +17,10 @@ it('keeps the identifier but clears the password after a rejected login', async 
     routes: [{ path: '/connexion', component: LoginPage }],
   })
   await router.push('/connexion')
-  const page = mount(LoginPage, { global: { plugins: [createPinia(), router] } })
+  const pinia = createPinia()
+  const page = mount(LoginPage, { global: { plugins: [pinia, router] } })
+  const actions: string[] = []
+  useSession(pinia).$onAction(({ args }) => actions.push(JSON.stringify(args)))
   await page.get('input[name="identifier"]').setValue('alice@example.test')
   await page.get('input[name="password"]').setValue('wrong-password')
   await page.get('form').trigger('submit')
@@ -26,5 +30,6 @@ it('keeps the identifier but clears the password after a rejected login', async 
     'alice@example.test',
   )
   expect((page.get('input[name="password"]').element as HTMLInputElement).value).toBe('')
+  expect(actions.join()).not.toContain('wrong-password')
   page.unmount()
 })

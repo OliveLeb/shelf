@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, shallowRef } from 'vue'
 import { ApiError } from '../api'
+import SecretLink from '../components/SecretLink.vue'
 import { useSession } from '../stores/session'
 
 interface Invitation {
@@ -26,7 +27,6 @@ const loading = shallowRef(true)
 const pending = shallowRef(false)
 const listError = shallowRef('')
 const actionError = shallowRef('')
-const copyMessage = shallowRef('')
 const controller = new AbortController()
 let latestLoad = 0
 const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })
@@ -70,7 +70,6 @@ async function create() {
   pending.value = true
   issued.value = null
   actionError.value = ''
-  copyMessage.value = ''
   try {
     issued.value = await session.request<InvitationLink>('/admin/invitations', {
       method: 'POST',
@@ -110,19 +109,6 @@ async function revoke(invitation: Invitation) {
   } finally {
     pending.value = false
   }
-}
-
-async function copy() {
-  const invitation = issued.value
-  if (!invitation) return
-  let message: string
-  try {
-    await navigator.clipboard.writeText(invitation.link)
-    message = 'Lien copié. Transmettez-le uniquement à la personne invitée.'
-  } catch {
-    message = 'Copie impossible. Sélectionnez le lien ci-dessus et copiez-le manuellement.'
-  }
-  if (issued.value === invitation) copyMessage.value = message
 }
 
 onMounted(load)
@@ -192,22 +178,13 @@ onUnmounted(() => {
             Copiez ce lien secret maintenant : il ne sera plus récupérable après cet affichage
             initial. Transmettez-le manuellement à la personne invitée.
           </p>
-          <UFormField label="Lien secret à transmettre" name="invitation-link">
-            <UTextarea
-              :model-value="issued.link"
-              name="invitation-link"
-              readonly
-              :rows="3"
-              class="w-full"
-            />
-          </UFormField>
-          <div class="flex flex-wrap gap-3">
-            <UButton icon="i-lucide-copy" @click="copy">Copier le lien</UButton>
-            <UButton color="neutral" variant="outline" @click="issued = null"
-              >Masquer le lien</UButton
-            >
-          </div>
-          <p v-if="copyMessage" role="status" class="text-sm">{{ copyMessage }}</p>
+          <SecretLink
+            :link="issued.link"
+            name="invitation-link"
+            success-message="Lien copié. Transmettez-le uniquement à la personne invitée."
+            failure-message="Copie impossible. Sélectionnez le lien ci-dessus et copiez-le manuellement."
+            @hide="issued = null"
+          />
         </section>
         <p v-if="actionError" role="alert" class="mt-5 text-sm text-error">{{ actionError }}</p>
       </UCard>

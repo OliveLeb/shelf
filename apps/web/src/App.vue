@@ -66,13 +66,13 @@ onUnmounted(() => {
 <template>
   <UApp :locale="fr">
     <main
-      v-if="session.status === 'checking' && route.name !== 'accept-invitation'"
+      v-if="session.status === 'checking' && !route.meta.publicLink"
       class="flex min-h-dvh items-center justify-center p-6"
     >
       <p role="status" class="text-sm text-muted">Vérification de votre session…</p>
     </main>
     <main
-      v-else-if="session.status === 'error' && route.name !== 'accept-invitation'"
+      v-else-if="session.status === 'error' && !route.meta.publicLink"
       class="flex min-h-dvh flex-col items-center justify-center gap-5 p-6 text-center"
     >
       <p role="alert">
@@ -87,10 +87,7 @@ onUnmounted(() => {
       >
     </main>
     <RouterView
-      v-if="
-        !route.meta.protected &&
-        (route.name === 'accept-invitation' || session.status === 'anonymous')
-      "
+      v-if="!route.meta.protected && (route.meta.publicLink || session.status === 'anonymous')"
     />
     <div
       v-if="route.meta.protected && session.account && !staleDestination"
@@ -99,7 +96,11 @@ onUnmounted(() => {
     >
       <AppHeader v-if="session.status === 'authenticated'" />
       <RouterView
-        v-if="route.meta.admin ? session.account.isAdmin : session.status !== 'error'"
+        v-if="
+          route.meta.admin
+            ? session.account.isAdmin
+            : route.name === 'account' || session.status !== 'error'
+        "
         :key="`${session.privacyEpoch}:${route.path}`"
         class="flex-1"
       />

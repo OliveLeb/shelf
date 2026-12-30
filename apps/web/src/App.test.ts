@@ -52,7 +52,7 @@ async function open(path = '/', history = createMemoryHistory()) {
   await router.push(path)
   const page = mount(App, { attachTo: document.body, global: { plugins: [pinia, router] } })
   await flushPromises()
-  return { page, router }
+  return { page, router, pinia }
 }
 
 it('reports the restored name and root fallback and disables a refused restoration still listed by the server', async () => {
@@ -129,6 +129,99 @@ it('uses the server date for expiry, confirms purges and retries only remaining 
   await click('Supprimer définitivement', '[role="dialog"]')
   expect(writes).toEqual(['/api/trash/old', '/api/trash/recent', '/api/trash/recent'])
   expect(page.text()).toContain('Votre corbeille est vide')
+})
+
+const device = {
+  id: 'phone',
+  deviceName: 'Téléphone',
+  isCurrent: false,
+  createdAt: '2026-10-20T10:00:00Z',
+  lastSeenAt: '2026-10-23T11:00:00Z',
+  expiresAt: '2026-11-22T11:00:00Z',
+}
+
+it('refreshes devices on focus and ignores a stale list arriving after verification', async () => {
+  const stale = pendingResponse()
+  let reads = 0
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path === '/api/account') return Response.json(alice)
+    if (path === '/api/account/sessions')
+      return ++reads === 1 ? stale.promise : Response.json([device])
+    throw new Error(`Unexpected request: ${path}`)
+  })
+  const { page } = await open('/compte')
+  window.dispatchEvent(new Event('focus'))
+  await flushPromises()
+  stale.resolve(Response.json([{ ...device, deviceName: 'Ancien appareil' }]))
+  await flushPromises()
+  expect(page.text()).toContain('Téléphone')
+  expect(page.text()).not.toContain('Ancien appareil')
+})
+
+it('blocks revocation during a password change and keeps offline input until explicit retry', async () => {
+  const retry = pendingResponse()
+  let writes = 0
+  let offline = false
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (offline) throw new TypeError('offline')
+    if (path === '/api/account') return Response.json(alice)
+    if (path === '/api/account/sessions') return Response.json([device])
+    if (path === '/api/account/password') {
+      if (++writes === 1) throw new TypeError('offline')
+      return retry.promise
+    }
+    throw new Error(`Unexpected request: ${path}`)
+  })
+  const { page } = await open('/compte')
+  await page.get('input[autocomplete="current-password"]').setValue('current-secret')
+  await page.get('input[autocomplete="new-password"]').setValue('new-secret-123')
+  await page.get('form').trigger('submit')
+  await flushPromises()
+  expect(page.get('[role="alert"]').text()).toContain('Changement non confirmé')
+  offline = true
+  window.dispatchEvent(new Event('focus'))
+  await flushPromises()
+  expect(page.text()).not.toContain('Téléphone')
+  offline = false
+  await page.get('main button').trigger('click')
+  await flushPromises()
+  const current = page.get<HTMLInputElement>('input[autocomplete="current-password"]')
+  const next = page.get<HTMLInputElement>('input[autocomplete="new-password"]')
+  expect(current.element.value).toBe('current-secret')
+  expect(next.element.value).toBe('new-secret-123')
+  expect(writes).toBe(1)
+  await page.get('form').trigger('submit')
+  await flushPromises()
+  expect(page.get('li button').attributes('disabled')).toBeDefined()
+  retry.resolve(new Response(null, { status: 204 }))
+  await flushPromises()
+  expect(page.text()).toContain('Mot de passe modifié')
+  expect(current.element.value).toBe('')
+  expect(next.element.value).toBe('')
+})
+
+it('keeps the account open and clears both secrets when the current password is refused', async () => {
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path === '/api/account') return Response.json(alice)
+    if (path === '/api/account/sessions') return Response.json([])
+    if (path === '/api/account/password')
+      return Response.json({ error: 'incorrect_password' }, { status: 400 })
+    throw new Error(`Unexpected request: ${path}`)
+  })
+  const { page, pinia } = await open('/compte')
+  const actions: string[] = []
+  useSession(pinia).$onAction(({ args }) => actions.push(JSON.stringify(args)))
+  const current = page.get<HTMLInputElement>('input[autocomplete="current-password"]')
+  const next = page.get<HTMLInputElement>('input[autocomplete="new-password"]')
+  await current.setValue('wrong-password')
+  await next.setValue('replacement-password')
+  await page.get('form').trigger('submit')
+  await flushPromises()
+  expect(page.get('[role="alert"]').text()).toContain('mot de passe actuel est incorrect')
+  expect(page.text()).toContain(alice.email)
+  expect(actions.join()).not.toMatch(/wrong-password|replacement-password/)
+  expect(current.element.value).toBe('')
+  expect(next.element.value).toBe('')
 })
 
 it('verifies the server session at startup and removes private content when a refreshed session is rejected', async () => {
@@ -252,7 +345,7 @@ it('rechecks identity when another tab logs in between account verification and 
   })
   const opening = open()
   await vi.waitFor(() => expect(release).toBeTypeOf('function'))
-  const switching = useSession(createPinia()).login('Bob', 'another-account-password')
+  const switching = useSession(createPinia()).credentials.login('Bob', 'another-account-password')
   await flushPromises()
   release!()
   const { page } = await opening
@@ -313,7 +406,7 @@ it('does not log out the replacement account when a stale tab acts before its st
   })
   const oldTab = useSession(createPinia())
   await oldTab.verify()
-  await useSession(createPinia()).login('Bob', 'another-account-password')
+  await useSession(createPinia()).credentials.login('Bob', 'another-account-password')
   await oldTab.logout()
   expect((await api('/account')).value).toMatchObject({ id: 'bob' })
   expect(oldTab.account?.username).toBe('Bob')
@@ -871,17 +964,77 @@ it('interrupts revoked-session uploads and never carries them into the next acco
   expect(page.find('aside').exists()).toBe(false)
 })
 
-it('removes the invitation fragment while the account request is still pending', async () => {
-  const account = pendingResponse()
-  vi.stubGlobal('fetch', () => account.promise)
-  const history = createMemoryHistory()
-  const opening = open('/accept-invitation#token=' + 'A'.repeat(64), history)
+it('resets once with a fragment secret and offers manual login even with an existing session', async () => {
+  const token = 'B'.repeat(64)
+  const password = 'changed-passphrase'
+  const fetch = vi.fn(async (path: string, options: RequestInit) => {
+    if (path === '/api/account') return Response.json(alice)
+    if (path === '/api/auth/reset-password' && options.method === 'POST')
+      return new Response(null, { status: 204 })
+    throw new Error('Unexpected request')
+  })
+  vi.stubGlobal('fetch', fetch)
+  const { page, router } = await open('/reset-password#token=' + token)
+  expect(router.currentRoute.value.fullPath).toBe('/reset-password')
+  await page.get('input[autocomplete="new-password"]').setValue(password)
+  await page.get('form').trigger('submit')
   await flushPromises()
-  const locationWhilePending = history.location
-  account.resolve(new Response(null, { status: 401 }))
-  await opening
-  expect(locationWhilePending).toBe('/accept-invitation')
+  const options = fetch.mock.calls.find(([path]) => path === '/api/auth/reset-password')![1]
+  expect(JSON.parse(String(options.body))).toEqual({ token, password })
+  expect(options.headers).toMatchObject({ 'X-Shelf-CSRF': '1' })
+  expect(page.text()).toContain('mot de passe a été modifié')
+  expect(page.find('form').exists()).toBe(false)
+  expect(fetch.mock.calls.some(([path]) => path.includes('login'))).toBe(false)
+  await router.push('/connexion')
+  expect(page.find('input[name="identifier"]').exists()).toBe(true)
 })
+
+it.each(['rejected', 'unknown'])(
+  'distinguishes a %s reset without repeating the request',
+  async (outcome) => {
+    const result = pendingResponse()
+    let attempts = 0
+    vi.stubGlobal('fetch', async (path: string) => {
+      if (path === '/api/account') return new Response(null, { status: 401 })
+      if (path === '/api/auth/reset-password') attempts++
+      return result.promise
+    })
+    const { page, router } = await open('/reset-password#token=malformed')
+    expect(page.find('form').exists()).toBe(false)
+    await router.push('/reset-password#token=' + 'A'.repeat(64))
+    await flushPromises()
+    await page.get('input').setValue('changed-passphrase')
+    await page.get('form').trigger('submit')
+    await page.get('form').trigger('submit')
+    result.resolve(
+      outcome === 'rejected'
+        ? Response.json({ error: 'invalid_token', email: alice.email }, { status: 400 })
+        : new Response(null, { status: 502 }),
+    )
+    await flushPromises()
+    expect(page.get('[role="alert"]').text()).toContain(
+      outcome === 'rejected' ? 'invalide' : 'Impossible de confirmer',
+    )
+    expect(page.text()).not.toContain(alice.email)
+    expect(page.find('form').exists()).toBe(false)
+    expect(attempts).toBe(1)
+  },
+)
+
+it.each(['/accept-invitation', '/reset-password'])(
+  'removes the %s fragment while the account request is still pending',
+  async (path) => {
+    const account = pendingResponse()
+    vi.stubGlobal('fetch', () => account.promise)
+    const history = createMemoryHistory()
+    const opening = open(path + '#token=' + 'A'.repeat(64), history)
+    await flushPromises()
+    const locationWhilePending = history.location
+    account.resolve(new Response(null, { status: 401 }))
+    await opening
+    expect(locationWhilePending).toBe(path)
+  },
+)
 
 it('keeps invitation credentials locally after a network failure without replaying registration', async () => {
   let attempts = 0
@@ -1053,7 +1206,7 @@ it('does not replace a login queued ahead of registration', async () => {
   await page.get('input[name="username"]').setValue('Alice')
   await page.get('input[name="password"]').setValue('a-long-private-password')
   const read = api('/admin/invitations')
-  const switching = useSession(createPinia()).login('Bob', 'another-account-password')
+  const switching = useSession(createPinia()).credentials.login('Bob', 'another-account-password')
   await page.get('form').trigger('submit')
   reading.resolve(Response.json([]))
   await Promise.all([read, switching])
@@ -1154,16 +1307,52 @@ it('preserves administrator input and an invitation created during same-session 
   expect(page.find('input[name="email"]').exists()).toBe(false)
 })
 
-it('does not render administration or call its API for an ordinary account even at a direct URL', async () => {
-  vi.stubGlobal('fetch', async (path: string) => {
-    if (path === '/api/account') return Response.json(alice)
-    if (path.startsWith('/api/spaces/personal/browse?')) return browse()
-    throw new Error(`Unexpected request: ${path}`)
+it('issues a reset only for the selected active account and discards the link on dismissal', async () => {
+  const link = 'https://shelf.example.test/reset-password#token=' + 'D'.repeat(64)
+  const writeText = vi.fn()
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  const fetch = vi.fn(async (path: string, options: RequestInit) => {
+    if (path === '/api/account') return Response.json({ ...alice, isAdmin: true })
+    if (path === '/api/admin/accounts')
+      return Response.json([{ ...alice, id: 'inactive', username: 'Bob', isActive: false }, alice])
+    if (path === '/api/admin/accounts/alice/password-reset' && options.method === 'POST')
+      return Response.json({ link })
+    throw new Error('Unexpected request')
   })
-  const { page, router } = await open('/administration/invitations')
-  expect(router.currentRoute.value.path).toBe('/')
-  expect(page.text()).not.toContain('Administration')
+  vi.stubGlobal('fetch', fetch)
+  const { page } = await open('/administration/comptes')
+  expect(page.text()).toContain(alice.email)
+  expect(page.findAll('li button')).toHaveLength(1)
+  await page.get('li button').trigger('click')
+  await flushPromises()
+  expect(fetch.mock.calls.at(-1)?.[1].headers).toMatchObject({ 'X-Shelf-CSRF': '1' })
+  expect(page.text()).toContain('plus récupérable')
+  await page
+    .findAll('button')
+    .find((b) => b.text() === 'Copier le lien')!
+    .trigger('click')
+  expect(writeText).toHaveBeenCalledWith(link)
+  await page
+    .findAll('button')
+    .find((b) => b.text() === 'Masquer le lien')!
+    .trigger('click')
+  expect(page.find('textarea').exists()).toBe(false)
+  expect(JSON.stringify(localStorage)).not.toContain(link)
 })
+
+it.each(['/administration/invitations', '/administration/comptes'])(
+  'does not render %s or call its API for an ordinary account even at a direct URL',
+  async (path) => {
+    vi.stubGlobal('fetch', async (path: string) => {
+      if (path === '/api/account') return Response.json(alice)
+      if (path.startsWith('/api/spaces/personal/browse?')) return browse()
+      throw new Error(`Unexpected request: ${path}`)
+    })
+    const { page, router } = await open(path)
+    expect(router.currentRoute.value.path).toBe('/')
+    expect(page.text()).not.toContain('Administration')
+  },
+)
 
 it('does not confirm an earlier copy on a new invitation', async () => {
   const copying = pendingResponse<void>()

@@ -8,9 +8,12 @@ import {
 } from 'vue-router'
 import HomePage from './pages/HomePage.vue'
 import TrashPage from './pages/TrashPage.vue'
+import AccountPage from './pages/AccountPage.vue'
 import LoginPage from './pages/LoginPage.vue'
 import AcceptInvitationPage from './pages/AcceptInvitationPage.vue'
 import InvitationsPage from './pages/InvitationsPage.vue'
+import AccountsPage from './pages/AccountsPage.vue'
+import ResetPasswordPage from './pages/ResetPasswordPage.vue'
 import { useSession } from './stores/session'
 
 export function destination(router: Router, value: unknown, isAdmin = false) {
@@ -24,8 +27,9 @@ export function destination(router: Router, value: unknown, isAdmin = false) {
   const route = router.resolve(value)
   return route.name === 'personal' ||
     route.name === 'trash' ||
+    route.name === 'account' ||
     route.name === 'folder' ||
-    (route.name === 'invitations' && isAdmin)
+    (route.meta.admin && isAdmin)
     ? route.fullPath
     : '/'
 }
@@ -49,6 +53,7 @@ export function makeRouter(pinia: Pinia, history: RouterHistory = createWebHisto
     routes: [
       { path: '/', name: 'personal', component: HomePage, meta: { protected: true } },
       { path: '/corbeille', name: 'trash', component: TrashPage, meta: { protected: true } },
+      { path: '/compte', name: 'account', component: AccountPage, meta: { protected: true } },
       {
         path: '/dossiers/:folderId',
         name: 'folder',
@@ -56,7 +61,24 @@ export function makeRouter(pinia: Pinia, history: RouterHistory = createWebHisto
         meta: { protected: true },
       },
       { path: '/connexion', name: 'login', component: LoginPage },
-      { path: '/accept-invitation', name: 'accept-invitation', component: AcceptInvitationPage },
+      {
+        path: '/accept-invitation',
+        name: 'accept-invitation',
+        component: AcceptInvitationPage,
+        meta: { publicLink: true },
+      },
+      {
+        path: '/reset-password',
+        name: 'reset-password',
+        component: ResetPasswordPage,
+        meta: { publicLink: true },
+      },
+      {
+        path: '/administration/comptes',
+        name: 'accounts',
+        component: AccountsPage,
+        meta: { protected: true, admin: true },
+      },
       {
         path: '/administration/invitations',
         name: 'invitations',
@@ -72,7 +94,7 @@ export function makeRouter(pinia: Pinia, history: RouterHistory = createWebHisto
       return { path: to.path, query: { ...to.query, nom: undefined }, replace: true }
     if (session.status === 'checking') {
       // The public page must remove its secret fragment even if /account stalls.
-      if (to.name === 'accept-invitation') void session.verify()
+      if (to.meta.publicLink) void session.verify()
       else await session.verify()
     }
     if (to.meta.protected) to.meta.privacyEpoch = session.privacyEpoch
