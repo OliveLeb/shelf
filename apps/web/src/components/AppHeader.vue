@@ -38,7 +38,6 @@ function logout() {
         >
       </div>
       <nav
-        v-if="session.account?.isAdmin"
         aria-label="Espaces et administration"
         class="flex w-full flex-wrap gap-2 border-t border-default pt-4"
       >
@@ -46,6 +45,15 @@ function logout() {
           >Espace personnel</UButton
         >
         <UButton
+          to="/corbeille"
+          color="neutral"
+          variant="ghost"
+          active-class="bg-elevated"
+          icon="i-lucide-trash-2"
+          >Corbeille</UButton
+        >
+        <UButton
+          v-if="session.account?.isAdmin"
           to="/administration/invitations"
           color="neutral"
           variant="ghost"

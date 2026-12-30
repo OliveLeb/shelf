@@ -117,12 +117,17 @@ export const useSession = defineStore('session', () => {
     }
   }
 
-  async function request<T>(path: string, options?: RequestInit) {
+  async function request<T>(
+    path: string,
+    options?: RequestInit,
+    onHeaders?: (headers: Headers) => void,
+  ) {
     const current = privacyEpoch.value
     try {
       const result = await api<T>(path, options, version)
       // A same-session check hides the form but must not discard a committed write's response.
       if (current !== privacyEpoch.value) throw new DOMException('Session changed', 'AbortError')
+      onHeaders?.(result.headers)
       return result.value
     } catch (error) {
       if (current === privacyEpoch.value) {

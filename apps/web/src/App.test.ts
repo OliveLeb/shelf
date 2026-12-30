@@ -55,6 +55,82 @@ async function open(path = '/', history = createMemoryHistory()) {
   return { page, router }
 }
 
+it('reports the restored name and root fallback and disables a refused restoration still listed by the server', async () => {
+  const entries = ['photos', 'expired'].map((id) => ({
+    id,
+    element: { ...folder, id, name: id },
+    originalPath: '/Archives',
+    deletedAt: folder.addedAt,
+  }))
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path === '/api/account') return Response.json(alice)
+    if (path === '/api/spaces/personal/trash') return Response.json(entries)
+    if (path === '/api/trash/photos/restore') {
+      entries.shift()
+      return Response.json({ ...folder, name: 'photos (1)', parentId: null })
+    }
+    return new Response(null, { status: 404 })
+  })
+  const { page } = await open('/corbeille')
+  expect(page.text()).toContain('/Archives')
+  await page.get('input[type="checkbox"]').setValue(true)
+  await page
+    .findAll('button')
+    .find((button) => button.text() === 'Restaurer')!
+    .trigger('click')
+  await flushPromises()
+  expect(page.text()).toContain('photos (1) » à la racine')
+  expect(page.get('[role="alert"]').text()).toContain('expired')
+  await page.get('input[type="checkbox"]').setValue(true)
+  expect(
+    page
+      .findAll('button')
+      .some((button) => button.text() === 'Restaurer' && !button.element.disabled),
+  ).toBe(false)
+})
+
+it('uses the server date for expiry, confirms purges and retries only remaining entries', async () => {
+  const entries = ['old', 'recent'].map((id, index) => ({
+    id,
+    element: { ...folder, id, name: id },
+    originalPath: '/',
+    deletedAt: `2026-01-01T12:00:0${index}Z`,
+  }))
+  const writes: string[] = []
+  vi.stubGlobal('fetch', async (path: string, options: RequestInit) => {
+    if (path === '/api/account') return Response.json(alice)
+    if (options.method === 'DELETE') {
+      writes.push(path)
+      if (writes.length === 2) return new Response(null, { status: 403 })
+      entries.shift()
+      return new Response(null, { status: 204 })
+    }
+    return Response.json(entries, { headers: { Date: 'Sat, 31 Jan 2026 12:00:00 GMT' } })
+  })
+  const { page } = await open('/corbeille')
+  const click = async (label: string, scope = 'main') => {
+    Array.from(document.querySelectorAll<HTMLButtonElement>(`${scope} button`))
+      .find((button) => button.textContent?.trim() === label)!
+      .click()
+    await flushPromises()
+  }
+  expect(page.get('section li:first-child').text()).toContain('Restauration indisponible')
+  expect(page.get('section li:last-child').text()).not.toContain('Restauration indisponible')
+  await page.get('section li input').setValue(true)
+  await click('Supprimer définitivement')
+  expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('recent')
+  await click('Annuler', '[role="dialog"]')
+  await click('Vider la corbeille')
+  expect(writes).toEqual([])
+  await click('Vider définitivement', '[role="dialog"]')
+  expect(page.get('[role="alert"]').text()).toContain('recent')
+  await page.get('section li input').setValue(true)
+  await click('Supprimer définitivement')
+  await click('Supprimer définitivement', '[role="dialog"]')
+  expect(writes).toEqual(['/api/trash/old', '/api/trash/recent', '/api/trash/recent'])
+  expect(page.text()).toContain('Votre corbeille est vide')
+})
+
 it('verifies the server session at startup and removes private content when a refreshed session is rejected', async () => {
   let revoked = false
   vi.stubGlobal(

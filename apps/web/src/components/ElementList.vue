@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, shallowRef, watch } from 'vue'
-import { date, size, type ElementEntry, type StorageElement } from '../storage'
+import { date, size, useSelection, type ElementEntry, type StorageElement } from '../storage'
 
 const { entries, filter, atRoot } = defineProps<{
   entries: ElementEntry[]
@@ -11,6 +11,7 @@ const emit = defineEmits<{
   inspect: [id: string]
   clearFilter: []
   rename: [entry: ElementEntry]
+  trash: [elements: StorageElement[]]
   move: [entries: ElementEntry[], targetId?: string]
 }>()
 function openAction(element: StorageElement) {
@@ -18,7 +19,6 @@ function openAction(element: StorageElement) {
     ? { to: `/dossiers/${element.id}` }
     : { onClick: () => emit('inspect', element.id) }
 }
-const selected = shallowRef<string[]>([])
 const visible = computed(() =>
   entries.filter(({ element }) =>
     element.name.toLocaleLowerCase('fr').includes(filter.toLocaleLowerCase('fr')),
@@ -29,12 +29,7 @@ const single = computed(() =>
     ? visible.value.find(({ element }) => element.id === selected.value[0])
     : undefined,
 )
-const allSelected = computed(
-  () => visible.value.length > 0 && selected.value.length === visible.value.length,
-)
-const selection = computed(() =>
-  visible.value.filter(({ element }) => selected.value.includes(element.id)),
-)
+const { selected, allSelected, selection } = useSelection(visible)
 const canMove = computed(
   () => selection.value.length > 0 && selection.value.every((entry) => entry.capabilities.canMove),
 )
@@ -95,11 +90,7 @@ function drop(event: DragEvent, target: ElementEntry) {
   endDrag()
 }
 
-// Hidden selections must never turn into actions on names the user cannot see.
-watch([() => entries, () => filter], () => {
-  selected.value = []
-  endDrag()
-})
+watch(visible, endDrag)
 function toggle(id: string, checked: boolean) {
   selected.value =
     checked === true ? [...selected.value, id] : selected.value.filter((value) => value !== id)
@@ -162,6 +153,20 @@ function toggle(id: string, checked: boolean) {
         icon="i-lucide-folder-input"
         @click="emit('move', selection)"
         >Déplacer vers…</UButton
+      >
+      <UButton
+        v-if="selection.every((entry) => entry.capabilities.canTrash)"
+        size="sm"
+        variant="outline"
+        color="error"
+        icon="i-lucide-trash-2"
+        @click="
+          emit(
+            'trash',
+            selection.map((entry) => entry.element),
+          )
+        "
+        >Mettre à la corbeille</UButton
       >
       <UButton size="sm" variant="ghost" color="neutral" @click="selected = []"
         >Désélectionner</UButton

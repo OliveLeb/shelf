@@ -1,16 +1,18 @@
 <script setup lang="ts">
-import { computed, shallowRef, watch } from 'vue'
+import { computed, shallowRef, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import BatchUploadInput from '../components/BatchUploadInput.vue'
 import ElementList from '../components/ElementList.vue'
 import ElementNameDialog, { type NamingAction } from '../components/ElementNameDialog.vue'
 import FileDetails from '../components/FileDetails.vue'
 import MoveElementsDialog from '../components/MoveElementsDialog.vue'
-import { isUnavailable, useFolderBrowse, type ElementEntry } from '../storage'
+import TrashActions from '../components/TrashActions.vue'
+import { isUnavailable, useStorageList, type FolderContent, type ElementEntry } from '../storage'
 import { useSession } from '../stores/session'
 import { useTransfers, type UploadDestination } from '../stores/transfers'
 
 const session = useSession()
+const trash = useTemplateRef('trash')
 const transfers = useTransfers()
 const route = useRoute()
 const router = useRouter()
@@ -37,7 +39,7 @@ const requestPath = computed(() => {
   if (folderId.value) query.set('folderId', folderId.value)
   return `/spaces/personal/browse?${query}`
 })
-const { content, loading, error, load } = useFolderBrowse(requestPath, (cause) =>
+const { content, loading, error, load } = useStorageList<FolderContent>(requestPath, (cause) =>
   isUnavailable(cause)
     ? 'Ce dossier est introuvable ou vous n’y avez plus accès.'
     : 'Impossible de charger ce dossier. Vérifiez votre connexion puis réessayez.',
@@ -184,7 +186,9 @@ watch(
           }}<span class="sr-only"> — inverser l’ordre</span></UButton
         >
       </div>
+      <TrashActions ref="trash" @changed="load" />
       <section
+        :inert="trash?.busy"
         aria-label="Contenu de l’espace personnel"
         :aria-busy="loading"
         class="overflow-hidden rounded-xl border border-default bg-default"
@@ -215,6 +219,7 @@ watch(
           @inspect="inspect"
           @rename="naming = { mode: 'rename', element: $event.element }"
           @move="openMove"
+          @trash="trash?.run('trash', $event)"
           @clear-filter="filter = ''"
         />
       </section>

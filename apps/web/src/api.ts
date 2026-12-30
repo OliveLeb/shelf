@@ -19,7 +19,7 @@ export async function api<T>(
   path: string,
   options: RequestInit = {},
   expectedVersion?: string | null,
-): Promise<{ value: T; version: string | null }> {
+): Promise<{ value: T; version: string | null; headers: Headers }> {
   const changesSession = path === '/auth/web/login' || path === '/auth/logout'
   async function send() {
     let version = localStorage.getItem(sessionVersionKey)
@@ -52,7 +52,7 @@ export async function api<T>(
         throw new ApiError(response.status, version, undefined, code)
       }
       const value: T = response.status === 204 ? undefined : await response.json()
-      return { value, version }
+      return { value, version, headers: response.headers }
     } catch (error) {
       if (error instanceof ApiError) throw error
       throw new ApiError(response?.status ?? 0, version, { cause: error })
