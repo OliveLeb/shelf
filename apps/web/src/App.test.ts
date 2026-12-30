@@ -26,7 +26,11 @@ const folder = {
   addedAt: '2026-10-24T12:00:00Z',
 }
 
-function browse(elements: (typeof folder)[] = [], current: typeof folder | null = null) {
+function browse(
+  elements: (typeof folder)[] = [],
+  current: typeof folder | null = null,
+  capabilities: { canRename?: boolean } = {},
+) {
   return Response.json({
     context: {
       space: { kind: 'personal' },
@@ -34,7 +38,7 @@ function browse(elements: (typeof folder)[] = [], current: typeof folder | null 
       ancestors: [],
       capabilities: { canAdd: true },
     },
-    entries: elements.map((element) => ({ element, capabilities: {} })),
+    entries: elements.map((element) => ({ element, capabilities })),
   })
 }
 
@@ -180,7 +184,10 @@ it('refreshes devices on focus and ignores a stale list arriving after verificat
   expect(page.text()).not.toContain('Ancien appareil')
 })
 
-it('restores a hidden folder draft only when the same session is verified', async () => {
+it.each([
+  { action: 'Nouveau dossier', nextUser: 'Bob' },
+  { action: 'Renommer', nextUser: 'Alice' },
+])('keeps $action until $nextUser starts a new session', async ({ action, nextUser }) => {
   let offline = false
   let account = alice
   const writes: string[] = []
@@ -188,26 +195,37 @@ it('restores a hidden folder draft only when the same session is verified', asyn
     if (options.method && options.method !== 'GET') writes.push(path)
     if (offline) throw new TypeError('offline')
     if (path === '/api/account') return Response.json(account)
-    if (path.startsWith('/api/spaces/personal/browse?')) return browse()
+    if (path.startsWith('/api/spaces/personal/browse?')) {
+      if (account.id !== alice.id) return browse()
+      return browse([{ ...folder, id: 'other', name: 'Archives' }, folder], null, {
+        canRename: true,
+      })
+    }
     throw new Error(`Unexpected request: ${path}`)
   })
   const { page } = await open()
+  if (action === 'Renommer')
+    await page.get(`input[aria-label="Sélectionner ${folder.name}"]`).setValue(true)
   await page
     .findAll('button')
-    .find((button) => button.text() === 'Nouveau dossier')!
+    .find((button) => button.text() === action)!
     .trigger('click')
   await flushPromises()
   const field = () => document.querySelector<HTMLInputElement>('#element-name')
   const input = field()!
+  expect(input.value).toBe(action === 'Renommer' ? folder.name : '')
   input.value = 'Brouillon privé'
   input.dispatchEvent(new Event('input', { bubbles: true }))
 
-  async function reconnect() {
+  async function disconnect() {
     offline = true
     window.dispatchEvent(new Event('focus'))
     await flushPromises()
     expect(field()).toBeNull()
     expect(page.get('[role="alert"]').text()).toContain('Impossible de vérifier')
+  }
+
+  async function reconnect() {
     offline = false
     await page
       .findAll('button')
@@ -216,11 +234,20 @@ it('restores a hidden folder draft only when the same session is verified', asyn
     await flushPromises()
   }
 
+  await disconnect()
   await reconnect()
   expect(field()?.value).toBe('Brouillon privé')
-  account = { ...alice, id: 'bob', username: 'Bob' }
+  if (action === 'Renommer')
+    expect(field()?.closest('[role="dialog"]')?.textContent).toContain(folder.name)
+
+  await disconnect()
+  if (nextUser === 'Bob') account = { ...alice, id: 'bob', username: 'Bob' }
+  else {
+    // Another tab logged Alice in again; retry before its storage event arrives.
+    localStorage.setItem(sessionVersionKey, 'replacement-session')
+  }
   await reconnect()
-  expect(page.text()).toContain('Bob')
+  expect(page.text()).toContain(nextUser)
   expect(field()).toBeNull()
   expect(writes).toEqual([])
 })
