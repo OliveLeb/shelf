@@ -11,6 +11,7 @@ import LoginPage from './pages/LoginPage.vue'
 import AcceptInvitationPage from './pages/AcceptInvitationPage.vue'
 import InvitationsPage from './pages/InvitationsPage.vue'
 import AccountsPage from './pages/AccountsPage.vue'
+import ResetPasswordPage from './pages/ResetPasswordPage.vue'
 import { useSession } from './stores/session'
 
 export function destination(router: Router, value: unknown, isAdmin = false) {
@@ -52,7 +53,18 @@ export function makeRouter(pinia: Pinia, history: RouterHistory = createWebHisto
         meta: { protected: true },
       },
       { path: '/connexion', name: 'login', component: LoginPage },
-      { path: '/accept-invitation', name: 'accept-invitation', component: AcceptInvitationPage },
+      {
+        path: '/accept-invitation',
+        name: 'accept-invitation',
+        component: AcceptInvitationPage,
+        meta: { publicLink: true },
+      },
+      {
+        path: '/reset-password',
+        name: 'reset-password',
+        component: ResetPasswordPage,
+        meta: { publicLink: true },
+      },
       {
         path: '/administration/comptes',
         name: 'accounts',
@@ -74,7 +86,7 @@ export function makeRouter(pinia: Pinia, history: RouterHistory = createWebHisto
       return { path: to.path, query: { ...to.query, nom: undefined }, replace: true }
     if (session.status === 'checking') {
       // The public page must remove its secret fragment even if /account stalls.
-      if (to.name === 'accept-invitation') void session.verify()
+      if (to.meta.publicLink) void session.verify()
       else await session.verify()
     }
     if (to.meta.protected) to.meta.privacyEpoch = session.privacyEpoch

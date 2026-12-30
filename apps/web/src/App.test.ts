@@ -795,17 +795,77 @@ it('interrupts revoked-session uploads and never carries them into the next acco
   expect(page.find('aside').exists()).toBe(false)
 })
 
-it('removes the invitation fragment while the account request is still pending', async () => {
-  const account = pendingResponse()
-  vi.stubGlobal('fetch', () => account.promise)
-  const history = createMemoryHistory()
-  const opening = open('/accept-invitation#token=' + 'A'.repeat(64), history)
+it('resets once with a fragment secret and offers manual login even with an existing session', async () => {
+  const token = 'B'.repeat(64)
+  const password = 'changed-passphrase'
+  const fetch = vi.fn(async (path: string, options: RequestInit) => {
+    if (path === '/api/account') return Response.json(alice)
+    if (path === '/api/auth/reset-password' && options.method === 'POST')
+      return new Response(null, { status: 204 })
+    throw new Error('Unexpected request')
+  })
+  vi.stubGlobal('fetch', fetch)
+  const { page, router } = await open('/reset-password#token=' + token)
+  expect(router.currentRoute.value.fullPath).toBe('/reset-password')
+  await page.get('input[autocomplete="new-password"]').setValue(password)
+  await page.get('form').trigger('submit')
   await flushPromises()
-  const locationWhilePending = history.location
-  account.resolve(new Response(null, { status: 401 }))
-  await opening
-  expect(locationWhilePending).toBe('/accept-invitation')
+  const options = fetch.mock.calls.find(([path]) => path === '/api/auth/reset-password')![1]
+  expect(JSON.parse(String(options.body))).toEqual({ token, password })
+  expect(options.headers).toMatchObject({ 'X-Shelf-CSRF': '1' })
+  expect(page.text()).toContain('mot de passe a été modifié')
+  expect(page.find('form').exists()).toBe(false)
+  expect(fetch.mock.calls.some(([path]) => path.includes('login'))).toBe(false)
+  await router.push('/connexion')
+  expect(page.find('input[name="identifier"]').exists()).toBe(true)
 })
+
+it.each(['rejected', 'unknown'])(
+  'distinguishes a %s reset without repeating the request',
+  async (outcome) => {
+    const result = pendingResponse()
+    let attempts = 0
+    vi.stubGlobal('fetch', async (path: string) => {
+      if (path === '/api/account') return new Response(null, { status: 401 })
+      if (path === '/api/auth/reset-password') attempts++
+      return result.promise
+    })
+    const { page, router } = await open('/reset-password#token=malformed')
+    expect(page.find('form').exists()).toBe(false)
+    await router.push('/reset-password#token=' + 'A'.repeat(64))
+    await flushPromises()
+    await page.get('input').setValue('changed-passphrase')
+    await page.get('form').trigger('submit')
+    await page.get('form').trigger('submit')
+    result.resolve(
+      outcome === 'rejected'
+        ? Response.json({ error: 'invalid_token', email: alice.email }, { status: 400 })
+        : new Response(null, { status: 502 }),
+    )
+    await flushPromises()
+    expect(page.get('[role="alert"]').text()).toContain(
+      outcome === 'rejected' ? 'invalide' : 'Impossible de confirmer',
+    )
+    expect(page.text()).not.toContain(alice.email)
+    expect(page.find('form').exists()).toBe(false)
+    expect(attempts).toBe(1)
+  },
+)
+
+it.each(['/accept-invitation', '/reset-password'])(
+  'removes the %s fragment while the account request is still pending',
+  async (path) => {
+    const account = pendingResponse()
+    vi.stubGlobal('fetch', () => account.promise)
+    const history = createMemoryHistory()
+    const opening = open(path + '#token=' + 'A'.repeat(64), history)
+    await flushPromises()
+    const locationWhilePending = history.location
+    account.resolve(new Response(null, { status: 401 }))
+    await opening
+    expect(locationWhilePending).toBe(path)
+  },
+)
 
 it('keeps invitation credentials locally after a network failure without replaying registration', async () => {
   let attempts = 0
