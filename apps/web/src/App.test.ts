@@ -183,10 +183,13 @@ it('refreshes devices on focus and ignores a stale list arriving after verificat
 it('restores a hidden folder draft only when the same session is verified', async () => {
   let offline = false
   let account = alice
-  vi.stubGlobal('fetch', async (path: string) => {
+  const writes: string[] = []
+  vi.stubGlobal('fetch', async (path: string, options: RequestInit) => {
+    if (options.method && options.method !== 'GET') writes.push(path)
     if (offline) throw new TypeError('offline')
     if (path === '/api/account') return Response.json(account)
-    return browse()
+    if (path.startsWith('/api/spaces/personal/browse?')) return browse()
+    throw new Error(`Unexpected request: ${path}`)
   })
   const { page } = await open()
   await page
@@ -219,6 +222,7 @@ it('restores a hidden folder draft only when the same session is verified', asyn
   await reconnect()
   expect(page.text()).toContain('Bob')
   expect(field()).toBeNull()
+  expect(writes).toEqual([])
 })
 
 it('blocks revocation during a password change and keeps offline input until explicit retry', async () => {
