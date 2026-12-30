@@ -30,6 +30,47 @@ public sealed class WebSessionTests : TestInstance
     private static string Credential(HttpResponseMessage response) => $"{CookieName}={Cookie(response).Value}";
 
     [Fact]
+    public async Task Web_password_change_keeps_only_the_requesting_session_and_rejects_wrong_passwords()
+    {
+        using var client = Browser();
+        using var current = Browser(Credential(await Login(client)));
+        using var other = Browser(Credential(await Login(client)));
+        const string password = "replacement-password";
+        var denied = await current.PatchAsJsonAsync("/account/password", new { currentPassword = "wrong", password });
+        Assert.Equal(HttpStatusCode.BadRequest, denied.StatusCode);
+        Assert.Equal("incorrect_password", await Error(denied));
+        Assert.Equal(HttpStatusCode.OK, (await other.GetAsync("/account")).StatusCode);
+
+        var changed = await current.PatchAsJsonAsync("/account/password", new { currentPassword = Password, password });
+        Assert.Equal(HttpStatusCode.NoContent, changed.StatusCode);
+        var remaining = Assert.Single((await Json(await current.GetAsync("/account/sessions"))).EnumerateArray());
+        Assert.True(remaining.GetProperty("isCurrent").GetBoolean());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await other.GetAsync("/account")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Login(client)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Login(client, password: password)).StatusCode);
+        Assert.DoesNotContain(password, string.Join('\n', Logs.Messages));
+    }
+
+    [Fact]
+    public async Task Web_revocation_targets_only_an_owned_session_even_for_an_administrator()
+    {
+        await User();
+        using var client = Browser();
+        using var current = Browser(Credential(await Login(client, "member")));
+        using var other = Browser(Credential(await Login(client, "member")));
+        using var admin = Browser(Credential(await Login(client)));
+        var target = (await Json(await other.GetAsync("/account/sessions"))).EnumerateArray()
+            .Single(s => s.GetProperty("isCurrent").GetBoolean()).GetProperty("id").GetGuid();
+        var path = $"/account/sessions/{target}";
+        Assert.DoesNotContain(target.ToString(), await admin.GetStringAsync("/account/sessions"));
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.DeleteAsync(path)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await other.GetAsync("/account")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await current.DeleteAsync(path)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await other.GetAsync("/account")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await current.GetAsync("/account")).StatusCode);
+    }
+
+    [Fact]
     public async Task Web_registration_returns_only_an_ordinary_account_then_requires_a_separate_cookie_login()
     {
         var invitation = await Invite("invited@example.test");
@@ -197,6 +238,8 @@ public sealed class WebSessionTests : TestInstance
             await browser.PostAsJsonAsync("/admin/invitations", new { email = "forbidden@example.test" }),
             await browser.DeleteAsync($"/admin/invitations/{invitation.GetProperty("id").GetGuid()}"),
             await browser.PostAsync("/auth/logout", null),
+            await browser.PatchAsJsonAsync("/account/password", new { currentPassword = Password, password = "replacement-password" }),
+            await browser.DeleteAsync($"/account/sessions/{Guid.NewGuid()}"),
             await browser.PostAsJsonAsync("/folders", new { name = "forbidden" }),
             await browser.PatchAsJsonAsync("/account/username", new { username = "forbidden" })
         };

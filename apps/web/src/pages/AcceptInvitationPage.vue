@@ -54,7 +54,7 @@ async function submit() {
     created.value = true
     token = ''
     try {
-      await session.login(result.value.username, password.value, {
+      await session.credentials.login(result.value.username, password.value, {
         id: result.value.id,
         version,
       })
