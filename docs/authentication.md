@@ -74,6 +74,11 @@ ne conserve que l’empreinte SHA-256 du secret. Aucun JWT ou second registre de
 sessions n’est ajouté. Le rôle administrateur ne donne aucun accès supplémentaire
 aux espaces personnels des autres comptes, quel que soit le transport.
 
+La récupération de compte suppose toutefois de faire confiance aux administrateurs.
+Un administrateur peut utiliser lui-même le lien qu’il génère, choisir un nouveau
+mot de passe et se connecter au compte concerné. Il accède alors aux fichiers
+avec les droits du titulaire, et les sessions précédentes sont révoquées.
+
 ### Mobile : Bearer inchangé
 
 `POST /auth/login` reçoit `Login` et retourne `{account, sessionId, token, expiresAt}`.
