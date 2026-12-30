@@ -110,6 +110,7 @@ onUnmounted(() => {
 
 <template>
   <UModal
+    v-if="!session.account || session.status === 'authenticated'"
     :open="true"
     title="Déplacer vers…"
     :description="`${entries.length} élément${entries.length > 1 ? 's' : ''} · Espace personnel uniquement. Aucun remplacement.`"

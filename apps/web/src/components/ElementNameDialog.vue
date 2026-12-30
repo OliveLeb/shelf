@@ -61,7 +61,9 @@ async function submit() {
 </script>
 
 <template>
+  <!-- The modal is teleported outside the hidden page. Keep the draft here, not in the DOM. -->
   <UModal
+    v-if="!session.account || session.status === 'authenticated'"
     :open="true"
     :title="config.title"
     :description="config.description"
